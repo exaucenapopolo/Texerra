@@ -69,12 +69,6 @@ export default function PwaManager() {
 
     let hubspotContainer: HTMLElement | null = null;
     let hubspotStyleObserver: MutationObserver | null = null;
-    let hubspotOriginalPosition: {
-      bottom: string;
-      bottomPriority: string;
-      right: string;
-      rightPriority: string;
-    } | null = null;
 
     const applyHubspotPosition = () => {
       const container = document.getElementById("hubspot-messages-iframe-container");
@@ -83,12 +77,6 @@ export default function PwaManager() {
       if (container !== hubspotContainer) {
         hubspotStyleObserver?.disconnect();
         hubspotContainer = container;
-        hubspotOriginalPosition = {
-          bottom: container.style.getPropertyValue("bottom"),
-          bottomPriority: container.style.getPropertyPriority("bottom"),
-          right: container.style.getPropertyValue("right"),
-          rightPriority: container.style.getPropertyPriority("right"),
-        };
         hubspotStyleObserver = new MutationObserver(applyHubspotPosition);
         hubspotStyleObserver.observe(container, {
           attributes: true,
@@ -99,12 +87,10 @@ export default function PwaManager() {
       const mobile = window.matchMedia("(max-width: 1023px)").matches;
       const desiredBottom = mobile
         ? "calc(5.1rem + env(safe-area-inset-bottom))"
-        : hubspotOriginalPosition?.bottom ?? "";
-      const desiredRight = mobile
-        ? "14px"
-        : hubspotOriginalPosition?.right ?? "";
-      const bottomPriority = mobile ? "important" : hubspotOriginalPosition?.bottomPriority ?? "";
-      const rightPriority = mobile ? "important" : hubspotOriginalPosition?.rightPriority ?? "";
+        : "6rem";
+      const desiredRight = mobile ? "14px" : "24px";
+      const bottomPriority = "important";
+      const rightPriority = "important";
 
       if (
         container.style.getPropertyValue("bottom") !== desiredBottom ||
