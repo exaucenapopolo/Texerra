@@ -6,6 +6,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, useAuth } from "./lib/auth-context";
 import Layout from "./components/layout";
+import PwaManager from "./components/pwa-manager";
 import Home from "./pages/home";
 import Order from "./pages/order";
 import Dashboard from "./pages/dashboard";
@@ -861,6 +862,7 @@ function AppRoutes() {
         </Switch>
       </TooltipProvider>
       <Toaster />
+      <PwaManager />
     </QueryClientProvider>
   );
 }

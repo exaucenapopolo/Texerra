@@ -21,6 +21,186 @@ async function fetchApi<T>(url: string, token: string): Promise<T> {
   return res.json();
 }
 
+
+const APP_NAV = [
+  { href: "/dashboard", label: "Accueil", icon: LayoutDashboard },
+  { href: "/order", label: "Commander", icon: ShoppingBag },
+  { href: "/wallet", label: "Portefeuille", icon: Wallet },
+  { href: "/faq", label: "Aide", icon: HelpCircle },
+] as const;
+
+function NativeAppShell({
+  location,
+  displayName,
+  avatarInitial,
+  balance,
+  onSignOut,
+  children,
+}: {
+  location: string;
+  displayName: string;
+  avatarInitial: string;
+  balance?: number;
+  onSignOut: () => void;
+  children: ReactNode;
+}) {
+  const pageTitle =
+    location === "/dashboard" ? "Vue d’ensemble" :
+    location === "/order" ? "Nouvelle commande" :
+    location === "/wallet" ? "Portefeuille" :
+    location === "/faq" ? "Aide & assistance" : "Votre espace";
+
+  const balanceLabel =
+    typeof balance === "number" && Number.isFinite(balance)
+      ? balance.toFixed(2) + " €"
+      : "—";
+
+  return (
+    <div className="app-shell min-h-[100dvh] lg:pl-[272px]">
+      <aside className="app-sidebar fixed inset-y-0 left-0 z-40 hidden w-[272px] flex-col border-r border-[#eee9e1] bg-white lg:flex">
+        <Link href="/dashboard" className="flex h-[88px] items-center px-7">
+          <img src={basePath + "/logo-full.png"} alt="Texerra SMS" className="h-12 w-auto object-contain object-left" />
+        </Link>
+
+        <div className="px-6 pb-2 pt-5 text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#a39a8d]">
+          Espace personnel
+        </div>
+
+        <nav aria-label="Navigation principale" className="flex flex-col gap-1.5 px-3">
+          {APP_NAV.map(({ href, label, icon: Icon }) => {
+            const active = location === href;
+            return (
+              <Link
+                key={href}
+                href={href}
+                aria-current={active ? "page" : undefined}
+                className={
+                  "app-nav-link flex items-center gap-3 rounded-xl px-4 py-3 text-[13px] font-semibold transition-all " +
+                  (active
+                    ? "bg-[#fff1e8] text-[#b9562d] shadow-[inset_3px_0_0_#c55a34]"
+                    : "text-[#77736d] hover:bg-[#f7f5f1] hover:text-[#25221f]")
+                }
+              >
+                <Icon className="h-[18px] w-[18px] shrink-0" strokeWidth={active ? 2.3 : 1.9} />
+                <span>{label}</span>
+                {active && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-[#c55a34]" />}
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="mt-auto px-4 pb-5">
+          <Link href="/wallet" className="mb-4 block rounded-2xl border border-[#f0e7df] bg-gradient-to-br from-[#fff9f4] to-[#fff1e7] p-4 transition-transform hover:-translate-y-0.5">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-[#8b7668]">Solde disponible</span>
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-[#c55a34] shadow-sm">
+                <Wallet className="h-4 w-4" />
+              </span>
+            </div>
+            <div className="flex items-end justify-between gap-2">
+              <strong className="text-[22px] font-extrabold tracking-tight text-[#29221e]">{balanceLabel}</strong>
+              <span className="mb-0.5 flex items-center gap-1 text-[11px] font-bold text-[#b9562d]">
+                Recharger <Plus className="h-3.5 w-3.5" />
+              </span>
+            </div>
+          </Link>
+
+          <div className="flex items-center gap-3 rounded-xl border border-[#eeeae4] bg-[#faf9f7] p-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#f6e5d9] text-sm font-extrabold text-[#a94f2d]">
+              {avatarInitial}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-bold text-[#2d2925]">{displayName}</p>
+              <p className="mt-0.5 text-[10px] text-[#928b82]">Compte Texerra</p>
+            </div>
+            <button
+              type="button"
+              onClick={onSignOut}
+              aria-label="Déconnexion"
+              title="Déconnexion"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#91877d] transition-colors hover:bg-red-50 hover:text-red-600"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <div className="min-h-[100dvh]">
+        <header className="app-topbar sticky top-0 z-30 h-[72px] border-b border-[#eee9e1] bg-white/90 backdrop-blur-xl">
+          <div className="flex h-full items-center gap-3 px-4 sm:px-6 lg:px-8">
+            <div className="flex min-w-0 items-center gap-2.5 lg:hidden">
+              <img src={basePath + "/logo-icon.svg"} alt="" className="h-9 w-9 shrink-0" />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-extrabold tracking-tight text-[#29231f]">
+                  Texerra <span className="font-semibold text-[#c55a34]">SMS</span>
+                </p>
+                <p className="truncate text-[10px] font-medium text-[#928b82]">{pageTitle}</p>
+              </div>
+            </div>
+
+            <div className="hidden min-w-0 lg:block">
+              <h1 className="text-[15px] font-extrabold tracking-tight text-[#29231f]">{pageTitle}</h1>
+              <p className="mt-0.5 text-[11px] text-[#958d83]">Votre espace Texerra, en toute simplicité</p>
+            </div>
+
+            <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
+              <Link href="/wallet" className="flex items-center gap-2 rounded-xl border border-[#eee4dc] bg-[#fffaf6] px-3 py-2 transition-colors hover:border-[#e7c4ae] hover:bg-[#fff3eb]">
+                <Wallet className="h-4 w-4 text-[#bd5b35]" />
+                <span className="hidden text-[10px] font-semibold text-[#8c7c70] sm:inline">Solde</span>
+                <strong className="text-xs font-extrabold tabular-nums text-[#302721]">{balanceLabel}</strong>
+                <Plus className="hidden h-3.5 w-3.5 text-[#bd5b35] sm:block" />
+              </Link>
+
+              <div className="hidden items-center gap-2.5 md:flex">
+                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#f6e5d9] text-xs font-extrabold text-[#a94f2d]">
+                  {avatarInitial}
+                </div>
+                <span className="max-w-[150px] truncate text-xs font-semibold text-[#625a52]">{displayName}</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={onSignOut}
+                aria-label="Déconnexion"
+                title="Déconnexion"
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-[#948a80] transition-colors hover:border-red-100 hover:bg-red-50 hover:text-red-600"
+              >
+                <LogOut className="h-[17px] w-[17px]" />
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <main className="app-main min-h-[calc(100dvh-72px)]">
+          <div key={location} className="app-page-transition">
+            {children}
+          </div>
+        </main>
+      </div>
+
+      <nav aria-label="Navigation principale" className="app-bottom-nav lg:hidden">
+        {APP_NAV.map(({ href, label, icon: Icon }) => {
+          const active = location === href;
+          return (
+            <Link
+              key={href}
+              href={href}
+              aria-current={active ? "page" : undefined}
+              className={"app-bottom-link " + (active ? "app-bottom-link-active" : "")}
+            >
+              <span className="app-bottom-icon">
+                <Icon className="h-[19px] w-[19px]" strokeWidth={active ? 2.4 : 1.9} />
+              </span>
+              <span>{label}</span>
+            </Link>
+          );
+        })}
+      </nav>
+    </div>
+  );
+}
+
 export default function Layout({ children }: { children: ReactNode }) {
   const [location] = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -50,6 +230,14 @@ export default function Layout({ children }: { children: ReactNode }) {
 
   const displayName = user?.displayName || user?.email?.split("@")[0] || "Compte";
   const avatarInitial = (user?.displayName?.[0] || user?.email?.[0] || "?").toUpperCase();
+
+  if (user) {
+    return (
+      <NativeAppShell location={location} displayName={displayName} avatarInitial={avatarInitial} balance={me?.balance} onSignOut={handleSignOut}>
+        {children}
+      </NativeAppShell>
+    );
+  }
 
   return (
     <div className="min-h-[100dvh] flex flex-col bg-background text-foreground">
