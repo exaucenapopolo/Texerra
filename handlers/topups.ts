@@ -10,8 +10,40 @@ import {
 } from "../lib/nelsiuspay.js";
 import * as requireAuthModule from "../lib/requireAuth.js";
 import { sendTopupEmail } from "../lib/mailer.js";
+import { recordUserCommunication } from "../lib/user-communication-history.js";
 
 const router = Router();
+
+async function sendTopupEmailWithHistory(
+  topup: any,
+  user: any,
+  status: "credited" | "failed"
+): Promise<void> {
+  if (!user?.email) return;
+  const amountEur = Number.parseFloat(String(topup.amountEur ?? 0));
+  const sent = await sendTopupEmail({
+    to: String(user.email),
+    name: String(user.name || "Utilisateur"),
+    amountEur: Number.isFinite(amountEur) ? amountEur : 0,
+    status,
+  });
+  const amountLabel = (Number.isFinite(amountEur) ? amountEur : 0).toFixed(2).replace(".", ",") + " €";
+  await recordUserCommunication(String(topup.userId), {
+    channel: "email",
+    status: sent ? "sent" : "failed",
+    eventKey: "topup-" + status + "-" + String(topup.id),
+    templateId: "topup_" + status,
+    subject: status === "credited"
+      ? "Recharge confirmée — " + amountLabel + " crédités"
+      : "Paiement non abouti — " + amountLabel,
+    message: status === "credited"
+      ? "Votre recharge de " + amountLabel + " a été créditée sur votre solde Texerra."
+      : "Votre paiement de " + amountLabel + " n'a pas pu être confirmé. Votre solde n'a pas été modifié.",
+    recipient: String(user.email),
+    recipientName: String(user.name ?? ""),
+    topupId: String(topup.id),
+  }).catch((historyError) => console.error("[topups] Email history error:", historyError));
+}
 
 const requireAuth =
   (requireAuthModule as any).default ??
@@ -399,12 +431,7 @@ router.post("/webhook", async (req, res) => {
       if (userDoc.exists) {
         const u = userDoc.data() as any;
         if (u?.email) {
-          sendTopupEmail({
-            to: u.email,
-            name: u.name || "Utilisateur",
-            amountEur: parseFloat(topup.amountEur),
-            status: "credited",
-          }).catch(() => {});
+          sendTopupEmailWithHistory(topup, u, "credited").catch((error) => console.error("[topups] Email send failed:", error));
         }
       }
     }
@@ -467,12 +494,7 @@ router.post("/webhook/nelsiuspay", async (req, res) => {
         if (userDoc.exists) {
           const u = userDoc.data() as any;
           if (u?.email) {
-            sendTopupEmail({
-              to: u.email,
-              name: u.name || "Utilisateur",
-              amountEur: parseFloat(topup.amountEur),
-              status: "credited",
-            }).catch(() => {});
+            sendTopupEmailWithHistory(topup, u, "credited").catch((error) => console.error("[topups] Email send failed:", error));
           }
         }
       }
@@ -490,12 +512,7 @@ router.post("/webhook/nelsiuspay", async (req, res) => {
         if (userDoc.exists) {
           const u = userDoc.data() as any;
           if (u?.email) {
-            sendTopupEmail({
-              to: u.email,
-              name: u.name || "Utilisateur",
-              amountEur: parseFloat(topup.amountEur),
-              status: "failed",
-            }).catch(() => {});
+            sendTopupEmailWithHistory(topup, u, "failed").catch((error) => console.error("[topups] Email send failed:", error));
           }
         }
       }
@@ -601,12 +618,7 @@ router.get("/return", async (req, res) => {
           if (userDoc.exists) {
             const u = userDoc.data() as any;
             if (u?.email) {
-              sendTopupEmail({
-                to: u.email,
-                name: u.name || "Utilisateur",
-                amountEur: parseFloat(topup.amountEur),
-                status: "credited",
-              }).catch(() => {});
+              sendTopupEmailWithHistory(topup, u, "credited").catch((error) => console.error("[topups] Email send failed:", error));
             }
           }
         }
@@ -630,12 +642,7 @@ router.get("/return", async (req, res) => {
         if (userDoc.exists) {
           const u = userDoc.data() as any;
           if (u?.email) {
-            sendTopupEmail({
-              to: u.email,
-              name: u.name || "Utilisateur",
-              amountEur: parseFloat(topup.amountEur),
-              status: "failed",
-            }).catch(() => {});
+            sendTopupEmailWithHistory(topup, u, "failed").catch((error) => console.error("[topups] Email send failed:", error));
           }
         }
         return;
@@ -673,12 +680,7 @@ router.get("/return", async (req, res) => {
         if (userDoc.exists) {
           const u = userDoc.data() as any;
           if (u?.email) {
-            sendTopupEmail({
-              to: u.email,
-              name: u.name || "Utilisateur",
-              amountEur: parseFloat(topup.amountEur),
-              status: "credited",
-            }).catch(() => {});
+            sendTopupEmailWithHistory(topup, u, "credited").catch((error) => console.error("[topups] Email send failed:", error));
           }
         }
       }
@@ -702,12 +704,7 @@ router.get("/return", async (req, res) => {
       if (userDoc.exists) {
         const u = userDoc.data() as any;
         if (u?.email) {
-          sendTopupEmail({
-            to: u.email,
-            name: u.name || "Utilisateur",
-            amountEur: parseFloat(topup.amountEur),
-            status: "failed",
-          }).catch(() => {});
+          sendTopupEmailWithHistory(topup, u, "failed").catch((error) => console.error("[topups] Email send failed:", error));
         }
       }
       return;

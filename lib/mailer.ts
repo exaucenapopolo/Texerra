@@ -181,8 +181,8 @@ function badge(_icon: string, label: string, value: string) {
 
 // ─── 1. Bienvenue ─────────────────────────────────────────────────────────────
 
-export async function sendWelcomeEmail(to: string, name: string) {
-  if (!process.env.RESEND_API_KEY) { logger.warn("RESEND_API_KEY not set"); return; }
+export async function sendWelcomeEmail(to: string, name: string): Promise<boolean> {
+  if (!process.env.RESEND_API_KEY) { logger.warn("RESEND_API_KEY not set"); return false; }
   const first = escapeHtml(name.split(" ")[0] || name);
 
   const body = `
@@ -199,7 +199,7 @@ export async function sendWelcomeEmail(to: string, name: string) {
   `;
 
   const text = `Bienvenue sur Texerra, ${name.split(" ")[0] || name}.\n\nVotre compte est prêt. Pour commencer :\n1. Approvisionnez votre solde.\n2. Sélectionnez le service et le pays correspondant à votre besoin.\n3. Utilisez le numéro obtenu et saisissez le code SMS lorsqu'il arrive.\n\nAccéder aux services : ${SITE_URL}/order\nCentre d'aide : ${SITE_URL}/faq`;
-  await _send(to, "Bienvenue sur Texerra SMS", shell("Votre compte Texerra est prêt", "bienvenue", body), text);
+  return _send(to, "Bienvenue sur Texerra SMS", shell("Votre compte Texerra est prêt", "bienvenue", body), text);
 }
 
 // ─── 2. Confirmation de commande ──────────────────────────────────────────────
@@ -207,8 +207,8 @@ export async function sendWelcomeEmail(to: string, name: string) {
 export async function sendOrderEmail(opts: {
   to: string; name: string; phoneNumber: string; serviceCode: string;
   countryCode: string; priceEur: number; expiresAt: Date|string|null; orderId: string;
-}) {
-  if (!process.env.RESEND_API_KEY) return;
+}): Promise<boolean> {
+  if (!process.env.RESEND_API_KEY) return false;
   const { to, name, phoneNumber, serviceCode, countryCode, priceEur, expiresAt } = opts;
   const first = name.split(" ")[0] || name;
   const svc = svcName(serviceCode);
@@ -244,7 +244,7 @@ export async function sendOrderEmail(opts: {
   `;
 
   const text = `Commande confirmée !\n\nNuméro : ${phoneNumber}\nService : ${svc} | Pays : ${cnt}\nPrix : ${fmtEur(priceEur)} | Expire : ${fmtDate(expiresAt)}\n\nTableau de bord : ${SITE_URL}/dashboard\nSupport : ${SUPPORT_WA_DISP} | ${SUPPORT_EMAIL}`;
-  await _send(to, `✅ Votre numéro ${svc} est prêt — ${phoneNumber}`, shell(`Numéro ${phoneNumber} activé pour ${svc}`, "commande", body), text);
+  return _send(to, `✅ Votre numéro ${svc} est prêt — ${phoneNumber}`, shell(`Numéro ${phoneNumber} activé pour ${svc}`, "commande", body), text);
 }
 
 // ─── Réception du code SMS ─────────────────────────────────────────────────────
@@ -589,8 +589,8 @@ export async function sendCommissionEarnedEmail(opts: {
 export async function sendCancellationEmail(opts: {
   to: string; name: string; phoneNumber: string; serviceCode: string;
   countryCode: string; refundEur: number | null; orderId: string;
-}) {
-  if (!process.env.RESEND_API_KEY) return;
+}): Promise<boolean> {
+  if (!process.env.RESEND_API_KEY) return false;
   const { to, name, phoneNumber, serviceCode, countryCode, refundEur } = opts;
   const first = name.split(" ")[0] || name;
   const svc = svcName(serviceCode);
@@ -622,15 +622,15 @@ export async function sendCancellationEmail(opts: {
   `;
 
   const text = `Commande annulée\n\nNuméro : ${phoneNumber} | Service : ${svc} | Pays : ${cnt}\n${refundEur ? `Remboursé : ${fmtEur(refundEur)}\n` : ""}Commander à nouveau : ${SITE_URL}/order\nSupport : ${SUPPORT_WA_DISP} | ${SUPPORT_EMAIL}`;
-  await _send(to, `❌ Commande ${svc} annulée — ${phoneNumber}`, shell(`Votre commande ${phoneNumber} a été annulée`, "annulation", body), text);
+  return _send(to, `❌ Commande ${svc} annulée — ${phoneNumber}`, shell(`Votre commande ${phoneNumber} a été annulée`, "annulation", body), text);
 }
 
 // ─── 4. Statut recharge ───────────────────────────────────────────────────────
 
 export async function sendTopupEmail(opts: {
   to: string; name: string; amountEur: number; status: "credited"|"failed"|"pending";
-}) {
-  if (!process.env.RESEND_API_KEY) return;
+}): Promise<boolean> {
+  if (!process.env.RESEND_API_KEY) return false;
   const { to, name, amountEur, status } = opts;
   const first = name.split(" ")[0] || name;
 
@@ -660,8 +660,7 @@ export async function sendTopupEmail(opts: {
       ${btn("Commander un numéro →", `${SITE_URL}/order`)}
     `;
     const text = `Recharge confirmée — ${fmtEur(amountEur)} crédités.\nCommander : ${SITE_URL}/order\nSupport : ${SUPPORT_WA_DISP} | ${SUPPORT_EMAIL}`;
-    await _send(to, `✅ Recharge confirmée — ${fmtEur(amountEur)} crédités`, shell(`${fmtEur(amountEur)} ont été ajoutés à votre solde Texerra`, "recharge", body), text);
-    return;
+    return _send(to, `✅ Recharge confirmée — ${fmtEur(amountEur)} crédités`, shell(`${fmtEur(amountEur)} ont été ajoutés à votre solde Texerra`, "recharge", body), text);
   }
 
   if (status === "failed") {
@@ -682,8 +681,9 @@ export async function sendTopupEmail(opts: {
       ${btn("Réessayer la recharge →", `${SITE_URL}/wallet`)}
     `;
     const text = `Paiement non abouti — ${fmtEur(amountEur)}\nVotre solde n'a pas été modifié.\nRéessayer : ${SITE_URL}/wallet\nSupport : ${SUPPORT_WA_DISP} | ${SUPPORT_EMAIL}`;
-    await _send(to, `❌ Paiement non abouti — ${fmtEur(amountEur)}`, shell(`Votre paiement de ${fmtEur(amountEur)} n'a pas abouti`, "echec", body), text);
+    return _send(to, `❌ Paiement non abouti — ${fmtEur(amountEur)}`, shell(`Votre paiement de ${fmtEur(amountEur)} n'a pas abouti`, "echec", body), text);
   }
+  return false;
 }
 
 // ─── Pied de page commun en texte brut ────────────────────────────────────────
@@ -694,12 +694,17 @@ function plainTextFooter(dashboardUrl = `${SITE_URL}/dashboard`): string {
 
 // ─── Internal ─────────────────────────────────────────────────────────────────
 
-async function _send(to: string, subject: string, html: string, text: string) {
+async function _send(to: string, subject: string, html: string, text: string): Promise<boolean> {
   try {
     const { error } = await resend.emails.send({ from: FROM, replyTo: SUPPORT_EMAIL, to, subject, html, text: `${text}${plainTextFooter()}` });
-    if (error) logger.warn({ error, to, subject }, "Resend error");
-    else logger.info({ to, subject }, "Email sent");
+    if (error) {
+      logger.warn({ error, to, subject }, "Resend error");
+      return false;
+    }
+    logger.info({ to, subject }, "Email sent");
+    return true;
   } catch (err) {
     logger.warn({ err, to, subject }, "Failed to send email");
+    return false;
   }
 }

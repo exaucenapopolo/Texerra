@@ -17,8 +17,39 @@ import { requireAuth } from "../lib/requireAuth.js";
 // ➕ Service de commission (calcul sur la MARGE nette)
 import { createCommissionForOrder } from "../lib/affiliate-commission.js";
 import { sendUserPush } from "../lib/push-notifications.js";
+import { recordUserCommunication } from "../lib/user-communication-history.js";
 
 const router = Router();
+
+async function sendCancellationEmailWithHistory(
+  userId: string,
+  user: any,
+  order: any,
+  orderId: string,
+  refundEur: number | null
+): Promise<void> {
+  if (!user?.email) return;
+  const sent = await sendCancellationEmail({
+    to: String(user.email),
+    name: String(user.name ?? ""),
+    phoneNumber: String(order.phoneNumber ?? ""),
+    serviceCode: String(order.serviceCode ?? ""),
+    countryCode: String(order.countryCode ?? ""),
+    refundEur,
+    orderId,
+  });
+  await recordUserCommunication(userId, {
+    channel: "email",
+    status: sent ? "sent" : "failed",
+    eventKey: "cancellation-email-" + orderId,
+    templateId: "order_cancelled",
+    subject: "Commande " + String(order.serviceCode ?? "numéro").toUpperCase() + " annulée — " + String(order.phoneNumber ?? ""),
+    message: "Votre commande a été annulée." + (refundEur !== null ? " Montant remboursé : " + refundEur.toFixed(2) + " €." : ""),
+    recipient: String(user.email),
+    recipientName: String(user.name ?? ""),
+    orderId,
+  }).catch((historyError) => console.error("[orders] Cancellation email history error:", historyError));
+}
 
 // Définition locale du schéma de validation
 const CreateOrderBody = z.object({
@@ -353,14 +384,32 @@ router.get("/:id", requireAuth, async (req, res) => {
           finishOrder(parseInt(order.externalOrderId, 10)).catch(() => {});
 
           // Alerte push avec le code réellement reçu du fournisseur. Le courriel reste inchangé.
-          sendUserPush(userId, {
-            title: "Votre code SMS est arrivé",
-            body: "Code : " + result.code + " · " + String(order.serviceCode || "Service").toUpperCase() + " · " + String(order.phoneNumber || ""),
-            url: "/dashboard?order=" + encodeURIComponent(orderId),
-            type: "sms_code",
-            tag: "sms-" + orderId,
-            orderId,
-          }).catch((pushErr) => console.error("[orders] SMS push error:", pushErr));
+          try {
+            const pushResult = await sendUserPush(userId, {
+              title: "Votre code SMS est arrivé",
+              body: "Code : " + result.code + " · " + String(order.serviceCode || "Service").toUpperCase() + " · " + String(order.phoneNumber || ""),
+              url: "/dashboard?order=" + encodeURIComponent(orderId),
+              type: "sms_code",
+              tag: "sms-" + orderId,
+              orderId,
+            });
+            if (pushResult.successCount > 0) {
+              await recordUserCommunication(userId, {
+                channel: "push",
+                status: "sent",
+                eventKey: "sms-code-push-" + orderId,
+                templateId: "sms_code",
+                subject: "Votre code SMS est arrivé",
+                message: "Code : " + result.code + " · " + String(order.serviceCode || "Service").toUpperCase() + " · " + String(order.phoneNumber || ""),
+                notificationId: notificationRef.id,
+                orderId,
+                pushSuccessCount: pushResult.successCount,
+                pushFailureCount: pushResult.failureCount,
+              });
+            }
+          } catch (pushErr) {
+            console.error("[orders] SMS push/history error:", pushErr);
+          }
 
           // L'e-mail inclut le vrai code SMS et part après sa réception effective.
           try {
@@ -376,6 +425,18 @@ router.get("/:id", requireAuth, async (req, res) => {
                 smsCode: String(result.code),
                 orderId,
               });
+              await recordUserCommunication(userId, {
+                channel: "email",
+                status: sent ? "sent" : "failed",
+                eventKey: "sms-code-email-" + orderId,
+                templateId: "sms_code",
+                subject: "Votre code " + String(order.serviceCode || "SMS").toUpperCase() + " est arrivé — Texerra",
+                message: "Code : " + result.code + " · Service : " + String(order.serviceCode || "").toUpperCase() + " · Numéro : " + String(order.phoneNumber ?? ""),
+                recipient: String(userData.email),
+                recipientName: String(userData.name ?? ""),
+                notificationId: notificationRef.id,
+                orderId,
+              }).catch((historyError) => console.error("[orders] SMS email history error:", historyError));
               await orderRef.update({
                 smsEmailStatus: sent ? "sent" : "failed",
                 smsEmailSentAt: sent ? new Date().toISOString() : null,
@@ -489,15 +550,9 @@ router.post("/:id/cancel", requireAuth, async (req, res) => {
     const userDoc = await firestoreDb.collection("users").doc(userId).get();
     const u = userDoc.data();
     if (u?.email) {
-      sendCancellationEmail({
-        to: u.email,
-        name: u.name,
-        phoneNumber: order.phoneNumber,
-        serviceCode: order.serviceCode,
-        countryCode: order.countryCode,
-        refundEur: order.price ? parseFloat(order.price) : null,
-        orderId,
-      }).catch(() => {});
+      sendCancellationEmailWithHistory(
+        userId, u, order, orderId, order.price ? parseFloat(order.price) : null
+      ).catch((error) => console.error("[orders] Cancellation email error:", error));
     }
     return;
   }
@@ -514,15 +569,9 @@ router.post("/:id/cancel", requireAuth, async (req, res) => {
   const userDoc2 = await firestoreDb.collection("users").doc(userId).get();
   const u2 = userDoc2.data();
   if (u2?.email) {
-    sendCancellationEmail({
-      to: u2.email,
-      name: u2.name,
-      phoneNumber: order.phoneNumber,
-      serviceCode: order.serviceCode,
-      countryCode: order.countryCode,
-      refundEur: null,
-      orderId,
-    }).catch(() => {});
+    sendCancellationEmailWithHistory(
+      userId, u2, order, orderId, null
+    ).catch((error) => console.error("[orders] Cancellation email error:", error));
   }
 });
 

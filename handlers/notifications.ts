@@ -6,6 +6,7 @@ import { getCachedPrices, computeSellingPrice, grizzlyIdFromIso } from "../lib/p
 import { SERVICE_REGISTRY } from "../lib/serviceRegistry.js";
 import { sendSmsCodeEmail } from "../lib/mailer.js";
 import { sendUserPush } from "../lib/push-notifications.js";
+import { recordUserCommunication } from "../lib/user-communication-history.js";
 import { atomicRefundOrder } from "./orders.js";
 import { createCommissionForOrder } from "../lib/affiliate-commission.js";
 
@@ -84,14 +85,32 @@ router.post("/scheduled/order-poll", async (req: Request, res: Response) => {
         finishOrder(externalOrderId).catch(() => {});
 
         // Le push est indépendant du courriel : l'échec d'un canal ne bloque pas l'autre.
-        sendUserPush(userId, {
-          title: "Votre code SMS est arrivé",
-          body: "Code : " + result.code + " · " + String(order.serviceCode || "Service").toUpperCase() + " · " + String(order.phoneNumber || ""),
-          url: "/dashboard?order=" + encodeURIComponent(orderId),
-          type: "sms_code",
-          tag: "sms-" + orderId,
-          orderId,
-        }).catch((pushErr) => console.error("[notifications] SMS push error:", pushErr));
+        try {
+          const pushResult = await sendUserPush(userId, {
+            title: "Votre code SMS est arrivé",
+            body: "Code : " + result.code + " · " + String(order.serviceCode || "Service").toUpperCase() + " · " + String(order.phoneNumber || ""),
+            url: "/dashboard?order=" + encodeURIComponent(orderId),
+            type: "sms_code",
+            tag: "sms-" + orderId,
+            orderId,
+          });
+          if (pushResult.successCount > 0) {
+            await recordUserCommunication(userId, {
+              channel: "push",
+              status: "sent",
+              eventKey: "sms-code-push-" + orderId,
+              templateId: "sms_code",
+              subject: "Votre code SMS est arrivé",
+              message: "Code : " + result.code + " · " + String(order.serviceCode || "Service").toUpperCase() + " · " + String(order.phoneNumber || ""),
+              notificationId: notificationRef.id,
+              orderId,
+              pushSuccessCount: pushResult.successCount,
+              pushFailureCount: pushResult.failureCount,
+            });
+          }
+        } catch (pushErr) {
+          console.error("[notifications] SMS push/history error:", pushErr);
+        }
 
         try {
           const userSnap = await userRef.get();
@@ -106,6 +125,18 @@ router.post("/scheduled/order-poll", async (req: Request, res: Response) => {
               smsCode: String(result.code),
               orderId,
             });
+            await recordUserCommunication(userId, {
+              channel: "email",
+              status: sent ? "sent" : "failed",
+              eventKey: "sms-code-email-" + orderId,
+              templateId: "sms_code",
+              subject: "Votre code " + String(order.serviceCode || "SMS").toUpperCase() + " est arrivé — Texerra",
+              message: "Code : " + result.code + " · Service : " + String(order.serviceCode || "").toUpperCase() + " · Numéro : " + String(order.phoneNumber ?? ""),
+              recipient: String(user.email),
+              recipientName: String(user.name ?? ""),
+              notificationId: notificationRef.id,
+              orderId,
+            }).catch((historyError) => console.error("[notifications] SMS email history error:", historyError));
             await orderRef.update({
               smsEmailStatus: sent ? "sent" : "failed",
               smsEmailSentAt: sent ? new Date().toISOString() : null,
@@ -285,6 +316,19 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
       batch.set(notificationRef, { id: notificationRef.id, type: "retention", title, message: body, read: false, createdAt: now });
       batch.set(userDoc.ref, { retentionLastSentAt: now, retentionSequence: FieldValue.increment(1) }, { merge: true });
       await batch.commit();
+      await recordUserCommunication(userDoc.id, {
+        channel: "push",
+        status: "sent",
+        eventKey: "retention-push-" + now.slice(0, 10),
+        templateId: "retention",
+        subject: title,
+        message: body,
+        recipient: String(userDoc.data()?.email ?? ""),
+        recipientName: String(userDoc.data()?.name ?? ""),
+        notificationId: notificationRef.id,
+        pushSuccessCount: result.successCount,
+        pushFailureCount: result.failureCount,
+      }).catch((historyError) => console.error("[notifications] Retention history error:", historyError));
       sentCount++;
     } catch (error) {
       console.error("[notifications] Retention send failed:", userDoc.id, error);
