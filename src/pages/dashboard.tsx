@@ -15,6 +15,7 @@ import { Link } from "wouter";
 import { ServiceMark, SimCardGlyph } from "../components/service-mark";
 import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query";
 import { CURRENCIES, getCurrency } from "../lib/currencies";
+import { isWebPushConfigured, requestTexerraPush, disableTexerraPush } from "../lib/push-notifications";
 
 /* ────────────────────────────────────────────────────────────────── */
 /* Palette stricte                                                    */
@@ -351,6 +352,7 @@ export interface UserProfile {
   phone?: string | null;
   currency?: string | null;
   balance: number;
+  notificationPreferences?: { pushEnabled: boolean; retentionEnabled: boolean };
 }
 
 /* ────────────────────────────────────────────────────────────────── */
@@ -1479,6 +1481,15 @@ function ProfileTab({ me }: { me: UserProfile }) {
   const [phone, setPhone] = useState(me.phone ?? "");
   const [error, setError] = useState("");
   const [savingCurrency, setSavingCurrency] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState(me.notificationPreferences?.pushEnabled === true);
+  const [retentionEnabled, setRetentionEnabled] = useState(me.notificationPreferences?.retentionEnabled !== false);
+  const [notificationSaving, setNotificationSaving] = useState(false);
+  const [notificationError, setNotificationError] = useState("");
+
+  useEffect(() => {
+    setPushEnabled(me.notificationPreferences?.pushEnabled === true);
+    setRetentionEnabled(me.notificationPreferences?.retentionEnabled !== false);
+  }, [me.id, me.notificationPreferences?.pushEnabled, me.notificationPreferences?.retentionEnabled]);
 
   const updateMutation = useMutation({
     mutationFn: async (data: { name?: string; phone?: string; currency?: string }) => {
@@ -1523,6 +1534,47 @@ function ProfileTab({ me }: { me: UserProfile }) {
     updateMutation.mutate({ currency: newCurrency }, {
       onSettled: () => setSavingCurrency(false),
     });
+  };
+
+  const togglePush = async () => {
+    setNotificationSaving(true);
+    setNotificationError("");
+    try {
+      if (pushEnabled) {
+        await disableTexerraPush();
+        setPushEnabled(false);
+      } else {
+        await requestTexerraPush();
+        setPushEnabled(true);
+      }
+      await queryClient.invalidateQueries({ queryKey: ["/api/me"] });
+    } catch (error) {
+      setNotificationError(error instanceof Error ? error.message : "Impossible de modifier les notifications.");
+    } finally {
+      setNotificationSaving(false);
+    }
+  };
+
+  const toggleRetention = async () => {
+    const next = !retentionEnabled;
+    setNotificationSaving(true);
+    setNotificationError("");
+    try {
+      const token = await auth.currentUser?.getIdToken().catch(() => null);
+      const response = await fetch("/api/me/notification-preferences", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+        body: JSON.stringify({ retentionEnabled: next }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Impossible d’enregistrer cette préférence.");
+      setRetentionEnabled(next);
+      await queryClient.invalidateQueries({ queryKey: ["/api/me"] });
+    } catch (error) {
+      setNotificationError(error instanceof Error ? error.message : "Impossible de modifier les rappels.");
+    } finally {
+      setNotificationSaving(false);
+    }
   };
 
   const handleCancel = () => {
@@ -1710,63 +1762,37 @@ function ProfileTab({ me }: { me: UserProfile }) {
             )}
           </div>
 
-          {/* ── NOUVEAU : Devenir partenaire commercial ── */}
-          <div className="pt-2">
-            <div
-              className="rounded-2xl overflow-hidden"
-              style={{ border: `1px solid ${BRAND.primary}33`, background: BRAND.primarySoft }}
-            >
-              <div className="p-5">
-                <div className="flex items-start gap-3 mb-3">
-                  <div
-                    className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
-                    style={{ background: BRAND.primary, color: "#fff" }}
-                  >
-                    <Handshake className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="font-extrabold text-sm" style={{ color: BRAND.primaryDark }}>
-                      Devenir partenaire commercial
-                    </div>
-                    <div className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mt-0.5">
-                      Programme d'affiliation Texerra
-                    </div>
-                  </div>
-                </div>
-
-                <p className="text-[13px] text-gray-700 leading-relaxed mb-3">
-                  Rejoignez l'équipe Texerra et travaillez avec nous en recommandant nos services autour de vous.
-                  Chaque client que vous apportez vous rapporte une commission sur ses achats, versée directement
-                  sur votre solde.
-                </p>
-
-                <ul className="space-y-1.5 mb-4">
-                  <li className="flex items-start gap-2 text-[12px] text-gray-700">
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: BRAND.success }} />
-                    <span>Commissions attractives sur chaque vente</span>
-                  </li>
-                  <li className="flex items-start gap-2 text-[12px] text-gray-700">
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: BRAND.success }} />
-                    <span>Suivi en temps réel de vos gains</span>
-                  </li>
-                  <li className="flex items-start gap-2 text-[12px] text-gray-700">
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: BRAND.success }} />
-                    <span>Lien et code promo personnalisés</span>
-                  </li>
-                </ul>
-
-                <Link
-                  href="/partners"
-                  className="w-full flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-bold text-white transition-all hover:opacity-90 active:scale-[0.98]"
-                  style={{ background: BRAND.primary, boxShadow: "0 6px 16px rgba(197,90,52,0.25)" }}
-                >
-                  <Handshake className="w-4 h-4" />
-                  Devenir partenaire
-                  <ArrowRight className="w-4 h-4" />
-                </Link>
+          <section className="rounded-2xl p-5 sm:p-6 space-y-4" style={{ background: BRAND.surface, border: "1px solid " + BRAND.border }}>
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style={{ background: BRAND.coolSoft, color: BRAND.cool }}>
+                <Bell className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-gray-900">Notifications et rappels</h3>
+                <p className="text-xs text-gray-500 mt-1">Recevez vos codes SMS et les informations utiles directement sur votre appareil.</p>
               </div>
             </div>
-          </div>
+            <div className="rounded-xl p-4 flex items-center justify-between gap-3" style={{ background: BRAND.borderSoft }}>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-gray-900">Notifications push</p>
+                <p className="text-xs text-gray-500 mt-1">{pushEnabled ? "Cet appareil est enregistré pour recevoir les notifications." : "Activez-les pour recevoir vos codes sans revenir sur le site."}</p>
+                {!isWebPushConfigured() && <p className="text-[11px] text-amber-700 mt-1">La configuration Web Push doit encore être finalisée par l’administrateur.</p>}
+              </div>
+              <button type="button" onClick={togglePush} disabled={notificationSaving || (!pushEnabled && !isWebPushConfigured())} className="shrink-0 px-4 py-2.5 rounded-xl text-xs font-bold text-white disabled:opacity-50" style={{ background: pushEnabled ? BRAND.inkMuted : BRAND.primary }}>
+                {notificationSaving ? "..." : pushEnabled ? "Désactiver" : "Activer"}
+              </button>
+            </div>
+            <div className="rounded-xl p-4 flex items-center justify-between gap-3" style={{ background: BRAND.borderSoft }}>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-gray-900">Rappels personnalisés</p>
+                <p className="text-xs text-gray-500 mt-1">Recevoir des suggestions de numéros et de services lorsque vous n’utilisez plus Texerra.</p>
+              </div>
+              <button type="button" role="switch" aria-checked={retentionEnabled} onClick={toggleRetention} disabled={notificationSaving} className="relative w-11 h-6 rounded-full shrink-0 transition-colors disabled:opacity-50" style={{ background: retentionEnabled ? BRAND.success : "#B8B2A8" }}>
+                <span className="absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform" style={{ transform: retentionEnabled ? "translateX(22px)" : "translateX(2px)" }} />
+              </button>
+            </div>
+            {notificationError && <p className="text-xs text-red-600 leading-relaxed">{notificationError}</p>}
+          </section>
         </div>
       </div>
     </motion.div>
@@ -2108,10 +2134,10 @@ export default function Dashboard() {
   const { greeting, subline, slot } = getGreeting(me?.name);
   const balanceLocal = me && me.balance !== undefined ? formatLocalPrice(me.balance, me.currency) : null;
 
-  const tabs: { id: DashTab; label: string; icon: React.ReactNode }[] = [
-    { id: "orders", label: "Commandes", icon: <ShoppingBag className="w-4 h-4" /> },
+  const tabs: { id: DashTab | "partners"; label: string; icon: React.ReactNode }[] = [
+    { id: "orders", label: "Vue d’ensemble", icon: <ShoppingBag className="w-4 h-4" /> },
     { id: "topups", label: "Recharges", icon: <CreditCard className="w-4 h-4" /> },
-    { id: "profile", label: "Profil", icon: <User className="w-4 h-4" /> },
+    { id: "partners", label: "Partenaires", icon: <Handshake className="w-4 h-4" /> },
   ];
 
   return (
@@ -2129,7 +2155,11 @@ export default function Dashboard() {
                 {subline || "Gérez vos numéros, votre solde et vos commandes."}
               </p>
             </div>
-          </div>        </div>
+          </div>
+          <button type="button" onClick={() => setTab("profile")} className="inline-flex items-center justify-center gap-2 self-start sm:self-center rounded-xl px-3.5 py-2.5 text-xs font-bold transition-colors" style={{ background: BRAND.surface, color: BRAND.inkMuted, border: "1px solid " + BRAND.border }}>
+            <User className="w-4 h-4" /> Profil et paramètres
+          </button>
+        </div>
 
         {/* Notifications récentes : une lecture limitée, actualisée à intervalle modéré */}
         {(notificationData?.notifications?.length ?? 0) > 0 && (
@@ -2208,21 +2238,13 @@ export default function Dashboard() {
         {/* Tabs desktop */}
         <div className="flex w-fit max-w-full items-center gap-1.5 overflow-x-auto rounded-xl border border-[#ded8ce] bg-[#e8e5dd] p-1 mb-5">
           {tabs.map(t => {
-            const isActive = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                onClick={() => setTab(t.id)}
-                className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold transition-all whitespace-nowrap"
-                style={
-                  isActive
-                    ? { background: BRAND.ink, color: "#ffffff", boxShadow: "0 4px 12px rgba(17,24,39,0.15)" }
-                    : { background: BRAND.surface, color: BRAND.inkMuted, border: `1px solid ${BRAND.border}` }
-                }
-              >
-                {t.icon} {t.label}
-              </button>
-            );
+            const isActive = t.id !== "partners" && tab === t.id;
+            const className = "flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap";
+            const style = isActive
+              ? { background: BRAND.ink, color: "#ffffff", boxShadow: "0 4px 12px rgba(17,24,39,0.15)" }
+              : { background: BRAND.surface, color: BRAND.inkMuted, border: `1px solid ${BRAND.border}` };
+            if (t.id === "partners") return <Link key={t.id} href="/partners" className={className} style={style}>{t.icon} {t.label}</Link>;
+            return <button key={t.id} type="button" onClick={() => setTab(t.id)} className={className} style={style}>{t.icon} {t.label}</button>;
           })}
         </div>
 

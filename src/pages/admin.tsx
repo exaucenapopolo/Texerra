@@ -597,7 +597,7 @@ export default function AdminPage() {
   const [messagePickerOpen, setMessagePickerOpen] = useState(false);
   const [messageTarget, setMessageTarget] = useState<{
     name: string;
-    channel: "whatsapp" | "email";
+    channel: "whatsapp" | "email" | "push";
     phone?: string;
     email?: string;
     userId?: string;
@@ -762,7 +762,7 @@ export default function AdminPage() {
 
   function openMessagePicker(
     name: string,
-    channel: "whatsapp" | "email",
+    channel: "whatsapp" | "email" | "push",
     phone?: string,
     email?: string,
     userId?: string,
@@ -780,7 +780,7 @@ export default function AdminPage() {
     // À l'ouverture du contact, charger le profil détaillé une seule fois pour
     // personnaliser le message avec l'inscription, la dernière connexion et
     // la dernière commande connue. Aucun chargement massif en arrière-plan.
-    if (channel === "email" && userId && firebaseToken) {
+    if ((channel === "email" || channel === "push") && userId && firebaseToken) {
       apiFetch(`/users/${encodeURIComponent(userId)}/profile`, firebaseToken)
         .then((data) => {
           const profile = data?.user;
@@ -828,11 +828,11 @@ export default function AdminPage() {
       return;
     }
 
-    if (!messageTarget.email) { setToast("Pas d'email disponible"); return; }
+    if (messageTarget.channel === "email" && !messageTarget.email) { setToast("Pas d’email disponible"); return; }
     setMessageDraft({
       templateId: template.id,
-      subject: template.emailSubject(fn),
-      body: template.emailBody(displayName, messageTarget.profile ?? messageTarget.stats, messageTarget.context),
+      subject: template.emailSubject(fn).slice(0, messageTarget.channel === "push" ? 120 : 180),
+      body: template.emailBody(displayName, messageTarget.profile ?? messageTarget.stats, messageTarget.context).slice(0, messageTarget.channel === "push" ? 500 : 12000),
     });
   }
 
@@ -864,6 +864,39 @@ export default function AdminPage() {
       }
     } catch (error) {
       setToast(error instanceof Error ? error.message : "Échec de l'envoi.");
+    } finally {
+      setSendingMessage(false);
+    }
+  }
+
+  async function sendPushDraft() {
+    if (!messageTarget?.userId || !firebaseToken) {
+      setToast("Impossible d’identifier ce client pour l’envoi sécurisé.");
+      return;
+    }
+    if (!messageDraft.subject.trim() || !messageDraft.body.trim()) {
+      setToast("Le titre et le message sont obligatoires.");
+      return;
+    }
+    try {
+      setSendingMessage(true);
+      const result = await apiPost("/contact/push", firebaseToken, {
+        userId: messageTarget.userId,
+        templateId: messageDraft.templateId || "custom",
+        title: messageDraft.subject.trim().slice(0, 120),
+        message: messageDraft.body.trim().slice(0, 500),
+      });
+      setToast("Notification push envoyée à " + (result.successCount ?? 1) + " appareil(s).");
+      setMessagePickerOpen(false);
+      setMessageTarget(null);
+      setMessageDraft({ templateId: "", subject: "", body: "" });
+      qc.invalidateQueries({ queryKey: ["admin-users"] });
+      if (profileUserId) {
+        const refreshed = await apiFetch("/users/" + encodeURIComponent(profileUserId) + "/profile", firebaseToken);
+        setProfileData(refreshed);
+      }
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Échec de l’envoi.");
     } finally {
       setSendingMessage(false);
     }
@@ -1980,6 +2013,7 @@ export default function AdminPage() {
                             <td className="p-2">
                               <div className="flex items-center justify-center gap-1">
                                 <ActionBtn title="Ouvrir la fiche utilisateur" onClick={() => openUserProfile(u.id)}><SearchIcon /></ActionBtn>
+                                <ActionBtn title="Envoyer une notification push" onClick={() => openMessagePicker(u.name || "", "push", undefined, undefined, u.id, s)}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /><path d="M12 2v2" /></svg></ActionBtn>
                                 {u.name && (
                                   <ActionBtn
                                     title="Copier le nom"
@@ -2129,9 +2163,7 @@ export default function AdminPage() {
           >
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-lg font-semibold">
-                {messageTarget.channel === "whatsapp"
-                  ? "Message WhatsApp"
-                  : "Message email"}
+                {messageTarget.channel === "whatsapp" ? "Message WhatsApp" : messageTarget.channel === "push" ? "Notification push" : "Message email"}
               </h3>
               <button
                 onClick={() => {
@@ -2152,9 +2184,8 @@ export default function AdminPage() {
               {messageTarget.channel === "whatsapp" && messageTarget.phone && (
                 <> · {messageTarget.phone}</>
               )}
-              {messageTarget.channel === "email" && messageTarget.email && (
-                <> · {messageTarget.email}</>
-              )}
+              {messageTarget.channel === "email" && messageTarget.email && (<> · {messageTarget.email}</>)}
+              {messageTarget.channel === "push" && (<> · appareils avec notifications activées</>)}
             </p>
             <div className="space-y-1.5 overflow-y-auto flex-1 -mx-1 px-1">
               {MESSAGE_TEMPLATES.filter((t) => {
@@ -2185,15 +2216,17 @@ export default function AdminPage() {
                 </button>
               ))}
             </div>
-            {messageTarget.channel === "email" && messageDraft.templateId && (
+            {(messageTarget.channel === "email" || messageTarget.channel === "push") && messageDraft.templateId && (
               <div className="mt-4 pt-4 border-t space-y-2">
-                <label className="text-xs font-semibold text-gray-600">Objet</label>
-                <input value={messageDraft.subject} onChange={(e) => setMessageDraft((d) => ({ ...d, subject: e.target.value }))} className="w-full border rounded-lg px-3 py-2 text-sm" maxLength={180} />
+                <label className="text-xs font-semibold text-gray-600">{messageTarget.channel === "push" ? "Titre de la notification" : "Objet"}</label>
+                <input value={messageDraft.subject} onChange={(e) => setMessageDraft((d) => ({ ...d, subject: e.target.value }))} className="w-full border rounded-lg px-3 py-2 text-sm" maxLength={messageTarget.channel === "push" ? 120 : 180} />
                 <label className="text-xs font-semibold text-gray-600">Message (modifiable avant envoi)</label>
-                <textarea value={messageDraft.body} onChange={(e) => setMessageDraft((d) => ({ ...d, body: e.target.value }))} rows={14} maxLength={12000} className="w-full border rounded-lg px-3 py-2 text-sm leading-relaxed" />
-                <button onClick={sendEmailDraft} disabled={sendingMessage || !messageTarget.userId} className="w-full bg-primary text-primary-foreground rounded-lg px-4 py-2.5 text-sm font-semibold disabled:opacity-50">
-                  {sendingMessage ? "Envoi via Resend…" : "Envoyer l'e-mail"}
-                </button>
+                <textarea value={messageDraft.body} onChange={(e) => setMessageDraft((d) => ({ ...d, body: e.target.value }))} rows={messageTarget.channel === "push" ? 5 : 14} maxLength={messageTarget.channel === "push" ? 500 : 12000} className="w-full border rounded-lg px-3 py-2 text-sm leading-relaxed" />
+                {messageTarget.channel === "push" ? (
+                  <button onClick={sendPushDraft} disabled={sendingMessage || !messageTarget.userId} className="w-full bg-primary text-primary-foreground rounded-lg px-4 py-2.5 text-sm font-semibold disabled:opacity-50">{sendingMessage ? "Envoi…" : "Envoyer la notification push"}</button>
+                ) : (
+                  <button onClick={sendEmailDraft} disabled={sendingMessage || !messageTarget.userId} className="w-full bg-primary text-primary-foreground rounded-lg px-4 py-2.5 text-sm font-semibold disabled:opacity-50">{sendingMessage ? "Envoi via Resend…" : "Envoyer l’e-mail"}</button>
+                )}
                 {!messageTarget.userId && <p className="text-xs text-red-600">Identifiant utilisateur manquant : l'envoi sécurisé est désactivé.</p>}
               </div>
             )}

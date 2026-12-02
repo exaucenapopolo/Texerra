@@ -2,9 +2,8 @@ import { useState } from "react";
 import { auth } from "../lib/firebase";
 import { useMeta } from "../lib/use-meta";
 import { motion, AnimatePresence } from "framer-motion";
-import { Link } from "wouter";
 import {
-  ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Check,
+  ArrowRight, ChevronDown, ChevronUp, Check,
   FileText, ListChecks, Briefcase, Wallet, Target, Ban, TrendingUp, Megaphone,
   UserCheck, Users, Shield, Lock, Scale, BadgeCheck, Clock, XCircle, Building2,
   Handshake,
@@ -15,27 +14,13 @@ import {
 /* ────────────────────────────────────────────────────────────────── */
 
 const BRAND = {
-  primary: "#C55A34",
-  primaryDark: "#A84A28",
-  primaryDeep: "#7C2D12",
-  primarySoft: "#FBEEE7",
-  cool: "#2563EB",
-  coolSoft: "#EFF6FF",
-  success: "#16A34A",
-  successSoft: "#DCFCE7",
-  successBorder: "#86EFAC",
-  warn: "#D97706",
-  warnSoft: "#FEF3C7",
-  warnBorder: "#FCD34D",
-  danger: "#DC2626",
-  dangerSoft: "#FEE2E2",
-  dangerBorder: "#FCA5A5",
-  ink: "#111827",
-  inkMuted: "#6B7280",
-  border: "#E5E7EB",
-  borderSoft: "#F3F4F6",
-  surface: "#FFFFFF",
-  canvas: "#F9FAFB",
+  primary: "#B95634", primaryDark: "#944326", primaryDeep: "#6F3325", primarySoft: "#F2E5DA",
+  cool: "#416477", coolSoft: "#E6EDF0",
+  success: "#317A68", successSoft: "#E0EEE8", successBorder: "#B9D4C8",
+  warn: "#A76C2C", warnSoft: "#F3EBDD", warnBorder: "#E5D0AC",
+  danger: "#B74E45", dangerSoft: "#F4E5E1", dangerBorder: "#E6C7C1",
+  ink: "#292722", inkMuted: "#756E65", border: "#D9D2C6", borderSoft: "#EEE9DF",
+  surface: "#F7F4ED", canvas: "#EAE7DF",
 };
 
 /* ────────────────────────────────────────────────────────────────── */
@@ -417,37 +402,20 @@ export default function Partners() {
       className="min-h-screen w-full overflow-x-hidden"
       style={{ background: BRAND.canvas }}
     >
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-10">
-        {/* Retour */}
-        <Link
-          href="/dashboard"
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all active:scale-95 mb-8"
-          style={{
-            background: BRAND.surface,
-            border: `1px solid ${BRAND.border}`,
-            color: BRAND.ink,
-          }}
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Retour au tableau de bord
-        </Link>
-
-        {/* ─── Hero éditorial ─── */}
+      <div className="max-w-4xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6">
+        {/* ─── Présentation du programme ─── */}
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          className="mb-12"
+          className="mb-8 rounded-2xl p-5 sm:p-6"
+          style={{ background: BRAND.surface, border: "1px solid " + BRAND.border }}
         >
-          <div className="flex items-center gap-3 text-[11px] font-bold uppercase tracking-[0.18em] mb-5" style={{ color: BRAND.primary }}>
-            <span className="w-10 h-px" style={{ background: BRAND.primary }} />
+          <div className="flex items-center gap-3 text-[10px] font-bold uppercase tracking-[0.18em] mb-3" style={{ color: BRAND.primary }}>
+            <span className="w-8 h-px" style={{ background: BRAND.primary }} />
             Programme Agent Commercial
           </div>
 
-          <h1 className="text-3xl sm:text-4xl lg:text-[44px] font-black text-gray-900 leading-[1.1] tracking-tight mb-5 max-w-2xl">
-            Devenez partenaire commercial de Texerra SMS
-          </h1>
-
-          <p className="text-base sm:text-lg text-gray-600 leading-relaxed max-w-2xl mb-8">
+          <p className="text-sm sm:text-base text-gray-600 leading-relaxed max-w-2xl mb-6">
             Rejoignez notre équipe en tant qu'agent commercial indépendant.
             Développez votre portefeuille, générez des ventes et percevez{" "}
             <strong className="text-gray-900 font-bold">50 % de la marge commerciale</strong> sur chaque transaction.
