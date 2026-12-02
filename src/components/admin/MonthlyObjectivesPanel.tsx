@@ -114,6 +114,17 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [growthPercent, setGrowthPercent] = useState("10");
+  const [proposal, setProposal] = useState<{
+    previousMonth: string;
+    actual: MonthlyMetrics;
+    targets: Record<MetricKey, number>;
+    percent: number;
+  } | null>(null);
+  const [proposalLoading, setProposalLoading] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetPhrase, setResetPhrase] = useState("");
+  const [resetting, setResetting] = useState(false);
 
   const load = useCallback(async (syncTargets = false) => {
     if (syncTargets) setLoading(true);
@@ -128,6 +139,7 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
       const payload = result as ObjectivesResponse;
       setData(payload);
       if (syncTargets) {
+        setProposal(null);
         const next = { ...EMPTY_TARGETS };
         for (const metric of METRICS) {
           next[metric.key] = String(payload.targets?.[metric.key] ?? 0);
@@ -151,8 +163,9 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
   async function saveObjectives() {
     const parsed = {} as Record<MetricKey, number>;
     for (const metric of METRICS) {
-      const value = Number(targets[metric.key]);
-      if (!Number.isFinite(value) || value < 0) {
+      const normalized = targets[metric.key].trim().replace(",", ".");
+      const value = Number(normalized);
+      if (!normalized || !Number.isFinite(value) || value < 0 || (metric.unit === "count" && !Number.isInteger(value))) {
         setError(`Vérifie la valeur de l'objectif « ${metric.label} ».`);
         return;
       }
@@ -174,11 +187,72 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result?.error || `Erreur API ${response.status}`);
       await load(true);
+      setProposal(null);
       setNotice(`Les objectifs de ${monthLabel(month)} ont été enregistrés.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "L'enregistrement a échoué.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function generateProposal() {
+    const percent = Number(growthPercent);
+    if (![10, 20].includes(percent)) {
+      setError("Choisis une progression de 10 % ou de 20 %.");
+      return;
+    }
+    setProposalLoading(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await fetch(`/api/admin/objectives/previous-month?month=${encodeURIComponent(month)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result?.error || `Erreur API ${response.status}`);
+      const actual = result.actual as MonthlyMetrics;
+      if (actual?.truncated) {
+        throw new Error("Les données financières du mois précédent dépassent la limite de lecture. Je préfère ne pas proposer des montants incomplets.");
+      }
+      const proposed = {} as Record<MetricKey, number>;
+      const next = { ...EMPTY_TARGETS };
+      for (const metric of METRICS) {
+        const base = Number(actual?.[metric.key] ?? 0);
+        const increased = base * (1 + percent / 100);
+        const rounded = metric.unit === "count" ? Math.ceil(increased) : Math.round(increased * 100) / 100;
+        proposed[metric.key] = rounded;
+        next[metric.key] = String(rounded);
+      }
+      setTargets(next);
+      setProposal({ previousMonth: String(result.previousMonth), actual, targets: proposed, percent });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de préparer les objectifs.");
+    } finally {
+      setProposalLoading(false);
+    }
+  }
+
+  async function resetObjectives() {
+    if (resetPhrase !== "REINITIALISER") return;
+    setResetting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await fetch(`/api/admin/objectives?month=${encodeURIComponent(month)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result?.error || `Erreur API ${response.status}`);
+      setResetOpen(false);
+      setResetPhrase("");
+      await load(true);
+      setNotice(`Les objectifs enregistrés pour ${monthLabel(month)} ont été réinitialisés. Les résultats réels sont conservés.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "La réinitialisation a échoué.");
+    } finally {
+      setResetting(false);
     }
   }
 
@@ -203,6 +277,8 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
             onChange={(event) => {
               setMonth(event.target.value);
               setNotice(null);
+              setProposal(null);
+              setError(null);
             }}
             className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
             aria-label="Mois des objectifs"
@@ -230,16 +306,90 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
           <span className="text-xs text-slate-500">{data?.hasObjective ? "Objectifs enregistrés" : "Pas encore d'objectif enregistré"}</span>
         </div>
 
+        <div className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-orange-100 bg-white p-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="block space-y-1">
+              <span className="block text-xs font-medium text-slate-600">Progression proposée</span>
+              <select
+                value={growthPercent}
+                onChange={(event) => setGrowthPercent(event.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="10">+10 % par rapport au mois passé</option>
+                <option value="20">+20 % par rapport au mois passé</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={() => void generateProposal()}
+              disabled={proposalLoading || loading}
+              className="rounded-lg border border-orange-300 bg-orange-50 px-4 py-2 text-sm font-semibold text-orange-800 hover:bg-orange-100 disabled:opacity-50"
+            >
+              {proposalLoading ? "Analyse du mois passé…" : "Proposer automatiquement"}
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => { setResetPhrase(""); setResetOpen(true); }}
+            disabled={!data?.hasObjective || resetting}
+            className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-40"
+          >
+            Réinitialiser les objectifs
+          </button>
+        </div>
+
+        {proposal && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 space-y-3">
+            <div>
+              <h4 className="font-semibold text-emerald-950">Proposition calculée à partir de {monthLabel(proposal.previousMonth)}</h4>
+              <p className="mt-1 text-xs text-emerald-900/80">
+                Chaque cible reprend le résultat réellement obtenu le mois précédent, augmenté de {proposal.percent} %. Rien n’est enregistré tant que tu ne confirmes pas.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+              {METRICS.map((metric) => (
+                <div key={metric.key} className="rounded-lg border border-emerald-100 bg-white p-3">
+                  <div className="text-[11px] text-slate-500">{metric.label}</div>
+                  <div className="mt-1 flex items-baseline justify-between gap-2">
+                    <span className="text-xs text-slate-500">Réel : {formatMetric(Number(proposal.actual[metric.key] ?? 0), metric.unit)}</span>
+                    <strong className="text-sm text-emerald-800">{formatMetric(proposal.targets[metric.key], metric.unit)}</strong>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setProposal(null)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+              >
+                Ajuster manuellement
+              </button>
+              <button
+                type="button"
+                onClick={() => void saveObjectives()}
+                disabled={saving}
+                className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                {saving ? "Enregistrement…" : "Confirmer et enregistrer cette proposition"}
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
           {METRICS.map((metric) => (
             <label key={metric.key} className="block space-y-1.5">
               <span className="text-xs font-medium text-slate-700">{metric.label}</span>
               <input
-                type="number"
-                min="0"
-                step={metric.unit === "count" ? "1" : "0.01"}
+                type="text"
+                inputMode={metric.unit === "count" ? "numeric" : "decimal"}
                 value={targets[metric.key]}
-                onChange={(event) => setTargets((current) => ({ ...current, [metric.key]: event.target.value }))}
+                onFocus={(event) => event.currentTarget.select()}
+                onChange={(event) => {
+                  setTargets((current) => ({ ...current, [metric.key]: event.target.value }));
+                  setProposal(null);
+                }}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
               />
             </label>
@@ -248,14 +398,16 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-slate-500">Montants exprimés en euros. Les dépôts et commandes sont comptés uniquement lorsqu'ils sont réussis.</p>
-          <button
-            type="button"
-            onClick={() => void saveObjectives()}
-            disabled={saving || loading}
-            className="rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
-          >
-            {saving ? "Enregistrement…" : "Enregistrer les objectifs"}
-          </button>
+          {!proposal && (
+            <button
+              type="button"
+              onClick={() => void saveObjectives()}
+              disabled={saving || loading}
+              className="rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
+            >
+              {saving ? "Enregistrement…" : "Enregistrer les objectifs"}
+            </button>
+          )}
         </div>
       </div>
 
@@ -356,6 +508,51 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
           </p>
         </>
       ) : null}
+      {resetOpen && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/55 p-4" role="presentation">
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="objective-reset-title">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-700">!</div>
+              <div>
+                <h3 id="objective-reset-title" className="text-base font-bold text-slate-900">Réinitialiser les objectifs de {monthLabel(month)} ?</h3>
+                <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                  Cette action supprimera les cibles enregistrées pour ce mois. Les commandes, dépôts, revenus et autres résultats réels ne seront pas supprimés.
+                </p>
+              </div>
+            </div>
+            <label className="mt-4 block space-y-1.5">
+              <span className="text-xs font-semibold text-slate-700">Pour confirmer, saisis exactement REINITIALISER</span>
+              <input
+                type="text"
+                value={resetPhrase}
+                onChange={(event) => setResetPhrase(event.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="REINITIALISER"
+                className="w-full rounded-lg border border-rose-200 px-3 py-2.5 text-sm outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-100"
+              />
+            </label>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => { setResetOpen(false); setResetPhrase(""); }}
+                disabled={resetting}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={() => void resetObjectives()}
+                disabled={resetting || resetPhrase !== "REINITIALISER"}
+                className="rounded-lg bg-rose-700 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-800 disabled:opacity-40"
+              >
+                {resetting ? "Réinitialisation…" : "Confirmer la réinitialisation"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

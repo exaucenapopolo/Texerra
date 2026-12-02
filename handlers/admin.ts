@@ -256,8 +256,8 @@ async function getProfileContactHistory(userRef: FirebaseFirestore.DocumentRefer
   const entries = historySnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }) as any);
   const knownNotificationIds = new Set(entries.map((item) => String(item.notificationId ?? "")).filter(Boolean));
   const signature = (item: any) => [
-    String(item.subject ?? item.title ?? "").trim().toLowerCase().replace(/\\s+/g, " "),
-    String(item.message ?? "").trim().toLowerCase().replace(/\\s+/g, " "),
+    String(item.subject ?? item.title ?? "").trim().toLowerCase().replace(/\s+/g, "  ),
+    String(item.message ?? "").trim().toLowerCase().replace(/\s+/g, "  ),
     profileDateMillis(item.createdAt),
   ].join("|");
   const knownSignatures = new Set(entries.map(signature));
@@ -482,7 +482,7 @@ router.get("/objectives", requireAdmin, async (req: Request, res: Response) => {
 router.get("/objectives/previous-month", requireAdmin, async (req: Request, res: Response) => {
   try {
     const monthKey = String(req.query.month ?? "");
-    if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(monthKey)) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey)) {
       res.status(400).json({ error: "Mois invalide. Format attendu : YYYY-MM." });
       return;
     }
@@ -557,7 +557,7 @@ router.put("/objectives", requireAdmin, async (req: Request, res: Response) => {
 router.delete("/objectives", requireAdmin, async (req: Request, res: Response) => {
   try {
     const monthKey = String(req.query.month ?? "");
-    if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(monthKey)) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey)) {
       res.status(400).json({ error: "Mois invalide. Format attendu : YYYY-MM." });
       return;
     }
@@ -1371,7 +1371,7 @@ router.post("/contact/email", requireAdmin, async (req: Request, res: Response) 
     const email = String(user.email ?? "").trim();
     if (!email) { res.status(400).json({ error: "Cet utilisateur n'a pas d'adresse e-mail." }); return; }
 
-    const normalizeMessage = (value: unknown) => String(value ?? "").trim().toLowerCase().replace(/\\s+/g, " ");
+    const normalizeMessage = (value: unknown) => String(value ?? "").trim().toLowerCase().replace(/\s+/g, "  );
     const recentHistory = await userRef.collection("contactHistory")
       .where("channel", "==", "email")
       .orderBy("createdAt", "desc")

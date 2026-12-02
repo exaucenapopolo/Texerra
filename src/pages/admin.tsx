@@ -249,7 +249,12 @@ async function apiPost<T = any>(path: string, token: string, body: unknown): Pro
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((data as any)?.error || `API ${res.status}`);
+  if (!res.ok) {
+    const error = new Error((data as any)?.error || `API ${res.status}`) as Error & { status?: number; data?: any };
+    error.status = res.status;
+    error.data = data;
+    throw error;
+  }
   return data as T;
 }
 
@@ -847,12 +852,29 @@ export default function AdminPage() {
     }
     try {
       setSendingMessage(true);
-      await apiPost("/contact/email", firebaseToken, {
+      const emailPayload = {
         userId: messageTarget.userId,
         templateId: messageDraft.templateId || "custom",
         subject: messageDraft.subject.trim(),
         message: messageDraft.body.trim(),
-      });
+      };
+      try {
+        await apiPost("/contact/email", firebaseToken, emailPayload);
+      } catch (error) {
+        const detail = error as Error & { data?: any };
+        if (detail.data?.code !== "DUPLICATE_MESSAGE") throw error;
+        const sentAt = detail.data?.lastSentAt
+          ? new Date(detail.data.lastSentAt).toLocaleString("fr-FR")
+          : "date non disponible";
+        const confirmed = window.confirm(
+          "Attention : cet e-mail identique a déjà été envoyé à cet utilisateur (" + sentAt + ").\n\nSouhaites-tu vraiment le renvoyer ?"
+        );
+        if (!confirmed) {
+          setToast("Renvoi annulé. Aucun nouvel e-mail n'a été envoyé.");
+          return;
+        }
+        await apiPost("/contact/email", firebaseToken, { ...emailPayload, allowDuplicate: true });
+      }
       setToast(`E-mail envoyé à ${messageTarget.email}.`);
       setMessagePickerOpen(false);
       setMessageTarget(null);
@@ -2141,7 +2163,45 @@ export default function AdminPage() {
                 </div>
                 {profileData.user.affiliate && <div className="rounded-xl border border-orange-200 bg-orange-50 p-3 text-sm"><strong>Client attribué à :</strong> {profileData.user.affiliate.name} · {profileData.user.affiliate.affiliateCode} · {profileData.user.affiliate.country || "Pays non renseigné"}</div>}
                 <section><h4 className="font-semibold mb-2">Dernières commandes et numéros achetés</h4><div className="overflow-x-auto border rounded-xl"><table className="w-full text-xs"><thead className="bg-slate-50"><tr><th className="p-2 text-left">Date</th><th className="p-2 text-left">Pays</th><th className="p-2 text-left">Service</th><th className="p-2 text-left">Numéro</th><th className="p-2 text-left">Code SMS</th><th className="p-2 text-left">Statut</th><th className="p-2 text-right">Prix</th></tr></thead><tbody>{(profileData.orders || []).map((o: any) => { const c = resolveCountry(o.phoneNumber, o.countryCode); return <tr key={o.id} className="border-t"><td className="p-2 whitespace-nowrap">{new Date(o.createdAt).toLocaleString("fr-FR")}</td><td className="p-2">{c.flag} {c.name}</td><td className="p-2">{o.serviceName || o.serviceCode}</td><td className="p-2 font-mono">{o.phoneNumber}</td><td className="p-2 font-mono font-semibold">{o.smsCode || "—"}</td><td className="p-2">{o.status}</td><td className="p-2 text-right">{Number(o.price || 0).toFixed(2)} €</td></tr>; })}{!profileData.orders?.length && <tr><td colSpan={7} className="p-3 text-center text-muted-foreground">Aucune commande trouvée.</td></tr>}</tbody></table></div></section>
-                <section><h4 className="font-semibold mb-2">Historique des contacts</h4><div className="space-y-2">{(profileData.contactHistory || []).map((item: any) => <div key={item.id} className="border rounded-lg px-3 py-2 text-xs"><div className="flex flex-wrap justify-between gap-2"><strong>{item.channel === "email" ? "E-mail" : item.channel === "whatsapp" ? "WhatsApp" : item.channel} · {item.status === "sent" ? "Envoyé" : item.status === "opened" ? "WhatsApp ouvert" : "Initiée"}</strong><span className="text-muted-foreground">{new Date(item.createdAt).toLocaleString("fr-FR")}</span></div><div className="text-muted-foreground mt-1">{item.subject || item.templateId || "Contact"}</div></div>)}{!profileData.contactHistory?.length && <p className="text-xs text-muted-foreground">Aucun contact enregistré pour le moment.</p>}</div></section>
+                <section>
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="font-semibold">Historique des notifications et e-mails</h4>
+                    <span className="text-[11px] text-muted-foreground">{profileData.contactHistory?.length ?? 0} événement(s) récent(s)</span>
+                  </div>
+                  <div className="space-y-2">
+                    {(profileData.contactHistory || []).map((item: any) => {
+                      const channelLabel = item.channel === "email" ? "E-mail"
+                        : item.channel === "push" ? "Notification push"
+                        : item.channel === "in_app" ? "Notification dans l’application"
+                        : item.channel === "whatsapp" ? "WhatsApp" : item.channel || "Contact";
+                      const statusLabel = item.status === "sent" ? "Envoyé"
+                        : item.status === "failed" ? "Échec"
+                        : item.status === "read" ? "Lu"
+                        : item.status === "unread" ? "Non lu"
+                        : item.status === "opened" ? "WhatsApp ouvert"
+                        : item.status === "initiated" ? "Initiée" : item.status || "Inconnu";
+                      const sourceLabel = item.source === "automatic" ? "Automatique"
+                        : item.source === "manual" ? "Envoyé par l’administration" : "Historique";
+                      return (
+                        <article key={item.id} className="rounded-xl border border-slate-200 bg-white px-3 py-3 text-xs">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-800">{channelLabel} · {statusLabel}</div>
+                              <div className="mt-1 text-[11px] text-slate-500">{sourceLabel}</div>
+                            </div>
+                            <time className="shrink-0 text-[11px] text-muted-foreground">
+                              {item.createdAt ? new Date(item.createdAt).toLocaleString("fr-FR") : "Date inconnue"}
+                            </time>
+                          </div>
+                          <div className="mt-2 font-medium text-slate-800">{item.subject || item.templateId || "Contact"}</div>
+                          {item.message && <p className="mt-1 whitespace-pre-wrap break-words leading-relaxed text-slate-600">{item.message}</p>}
+                          {item.recipient && <p className="mt-2 text-[11px] text-slate-400">Destinataire : {item.recipient}</p>}
+                        </article>
+                      );
+                    })}
+                    {!profileData.contactHistory?.length && <p className="text-xs text-muted-foreground">Aucune notification ou aucun e-mail enregistré pour le moment.</p>}
+                  </div>
+                </section>
               </div>
             )}
           </div>
