@@ -295,20 +295,25 @@ Numéro : ${opts.phoneNumber}
 Référence : ${opts.orderId.slice(0, 12)}
 
 Ouvrez ${svcName(opts.serviceCode)} et saisissez ce code dans le champ de vérification. Ne le communiquez à personne.`;
-  const { error } = await resend.emails.send({
-    from: FROM,
-    replyTo: SUPPORT_EMAIL,
-    to: opts.to,
-    subject: `Votre code ${svcName(opts.serviceCode)} est arrivé — Texerra`,
-    html: shell("Votre code de vérification vient d'être reçu", "code SMS reçu", body),
-    text: `${text}${plainTextFooter()}`,
-  });
-  if (error) {
-    logger.warn({ error, to: opts.to, orderId: opts.orderId }, "SMS code email failed");
+  try {
+    const { error } = await resend.emails.send({
+      from: FROM,
+      replyTo: SUPPORT_EMAIL,
+      to: opts.to,
+      subject: `Votre code ${svcName(opts.serviceCode)} est arrivé — Texerra`,
+      html: shell("Votre code de vérification vient d'être reçu", "code SMS reçu", body),
+      text: `${text}${plainTextFooter()}`,
+    });
+    if (error) {
+      logger.warn({ error, to: opts.to, orderId: opts.orderId }, "SMS code email failed");
+      return false;
+    }
+    logger.info({ to: opts.to, orderId: opts.orderId }, "SMS code email sent");
+    return true;
+  } catch (err) {
+    logger.warn({ err, to: opts.to, orderId: opts.orderId }, "SMS code email request failed");
     return false;
   }
-  logger.info({ to: opts.to, orderId: opts.orderId }, "SMS code email sent");
-  return true;
 }
 
 // ─── E-mail de contact envoyé depuis l'administration ─────────────────────────

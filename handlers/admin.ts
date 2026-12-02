@@ -1481,7 +1481,7 @@ router.post("/contact/log", requireAdmin, async (req: Request, res: Response) =>
     const userRef = firestoreDb.collection("users").doc(userId);
     const userSnap = await userRef.get();
     if (!userSnap.exists) { res.status(404).json({ error: "Utilisateur introuvable." }); return; }
-    const log = { channel, status: channel === "whatsapp" ? "opened" : channel === "push" ? "sent" : "initiated", templateId, subject, recipient: userSnap.data()?.email ?? "", createdAt: new Date().toISOString() };
+    const log = { source: "manual", channel, status: channel === "whatsapp" ? "opened" : channel === "push" ? "sent" : "initiated", templateId, subject, recipient: userSnap.data()?.email ?? "", createdAt: new Date().toISOString() };
     const historyRef = userRef.collection("contactHistory").doc();
     const batch = firestoreDb.batch();
     batch.set(historyRef, log);
