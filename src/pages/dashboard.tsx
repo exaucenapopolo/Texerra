@@ -5,7 +5,7 @@ import { auth } from "../lib/firebase";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   CheckCircle2, Clock, XCircle, Loader2, Copy, RefreshCw, Plus, Wallet,
-  ArrowRight, ShoppingBag, User, Pencil, X, Globe, CreditCard,
+  ArrowRight, ShoppingBag, User, Pencil, X, Globe,
   Filter, Search, Sparkles, Receipt, Calendar, BadgeCheck, Activity,
   ChevronDown, ChevronUp, Info, ShoppingCart, TrendingUp, ArrowLeft,
   ArrowUpDown, LayoutList, GalleryHorizontal, ChevronLeft, ChevronRight,
@@ -337,14 +337,7 @@ export interface Order {
   createdAt: string;
 }
 
-export interface Topup {
-  id: string;
-  amountEur: number;
-  status: string;
-  createdAt: string;
-}
-
-export interface UserProfile {
+export export interface UserProfile {
   id: string;
   email: string;
   name?: string | null;
@@ -1303,172 +1296,6 @@ function ViewToggle({ value, onChange }: { value: ViewMode; onChange: (v: ViewMo
 }
 
 /* ────────────────────────────────────────────────────────────────── */
-/* RechargesTab                                                       */
-/* ────────────────────────────────────────────────────────────────── */
-
-function RechargesTab({ currency }: { currency?: string | null }) {
-  const { data: topups, isLoading } = useQuery<Topup[]>({
-    queryKey: ["/api/topups"],
-    queryFn: async () => {
-      const token = await auth.currentUser?.getIdToken().catch(() => null);
-      const res = await fetch("/api/topups", {
-        headers: token ? { Authorization: `Bearer ${token}` } : {}
-      });
-      if (!res.ok) throw new Error("Erreur chargement recharges");
-      return res.json();
-    },
-  });
-
-  const topupStatusConfig = {
-    pending: { label: "En attente", fg: "#92400E", bg: BRAND.warnSoft, border: BRAND.warnBorder, dot: BRAND.warn },
-    completed: { label: "Crédité", fg: "#166534", bg: BRAND.successSoft, border: BRAND.successBorder, dot: BRAND.success },
-    failed: { label: "Échoué", fg: "#991B1B", bg: BRAND.dangerSoft, border: BRAND.dangerBorder, dot: BRAND.danger },
-  };
-
-  if (isLoading) {
-    return (
-      <div className="space-y-4">
-        {Array.from({ length: 3 }).map((_, i) => (
-          <div key={i} className="h-24 rounded-2xl animate-pulse" style={{ background: BRAND.borderSoft }} />
-        ))}
-      </div>
-    );
-  }
-
-  if (!topups || topups.length === 0) {
-    return (
-      <motion.div
-        initial={{ opacity: 0, scale: 0.97 }}
-        animate={{ opacity: 1, scale: 1 }}
-        className="text-center py-16 rounded-3xl"
-        style={{ background: BRAND.surface, border: `1px solid ${BRAND.border}` }}
-      >
-        <div
-          className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-5"
-          style={{ background: BRAND.primarySoft }}
-        >
-          <Receipt className="w-8 h-8" style={{ color: BRAND.primary }} />
-        </div>
-        <h3 className="text-lg font-bold mb-2 text-gray-900">Aucune recharge effectuée</h3>
-        <p className="text-gray-500 text-sm mb-6 max-w-sm mx-auto">
-          Rechargez votre solde pour pouvoir commander des numéros virtuels. Toutes vos recharges apparaîtront ici.
-        </p>
-        <Link
-          href="/wallet"
-          className="inline-flex items-center gap-2 px-6 py-3 text-white font-bold rounded-xl text-sm transition-all hover:opacity-90 active:scale-95"
-          style={{ background: BRAND.primary }}
-        >
-          Recharger mon solde <ArrowRight className="w-4 h-4" />
-        </Link>
-      </motion.div>
-    );
-  }
-
-  const totalCredited = topups
-    .filter(t => t.status === "completed")
-    .reduce((sum, t) => sum + (Number(t.amountEur) || 0), 0);
-
-  const totalLocal = formatLocalPrice(totalCredited, currency);
-
-  return (
-    <motion.div variants={listContainer} initial="hidden" animate="show" className="space-y-5">
-      <motion.div
-        variants={listItem}
-        className="rounded-2xl p-5"
-        style={{ background: BRAND.surface, border: `1px solid ${BRAND.border}` }}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0"
-              style={{ background: BRAND.primarySoft, color: BRAND.primary }}
-            >
-              <TrendingUp className="w-6 h-6" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-[11px] uppercase tracking-wider font-bold text-gray-500">Total crédité</div>
-              <div className="text-2xl font-black text-gray-900">{totalCredited.toFixed(2)} €</div>
-              {totalLocal && (
-                <div className="text-xs font-bold mt-0.5" style={{ color: BRAND.primaryDark }}>≈ {totalLocal}</div>
-              )}
-            </div>
-          </div>
-          <div
-            className="flex items-center gap-2 px-3 py-1.5 rounded-full"
-            style={{ background: BRAND.borderSoft, border: `1px solid ${BRAND.border}` }}
-          >
-            <Calendar className="w-3.5 h-3.5 text-gray-500" />
-            <span className="text-xs font-bold text-gray-700">{topups.length} opération{topups.length > 1 ? "s" : ""}</span>
-          </div>
-        </div>
-      </motion.div>
-
-      <div className="space-y-3">
-        {topups.map(t => {
-          const cfg = topupStatusConfig[t.status as keyof typeof topupStatusConfig] ?? topupStatusConfig.pending;
-          const date = new Date(t.createdAt).toLocaleDateString("fr-FR", { day: "2-digit", month: "long", year: "numeric" });
-          const time = new Date(t.createdAt).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-          const localAmount = formatLocalPrice(Number(t.amountEur), currency);
-
-          return (
-            <motion.div
-              key={t.id}
-              variants={listItem}
-              className="rounded-2xl p-4 transition-shadow hover:shadow-md"
-              style={{ background: BRAND.surface, border: `1px solid ${BRAND.border}` }}
-            >
-              <div className="flex items-start justify-between gap-3 flex-wrap">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div
-                    className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
-                    style={{ background: cfg.bg, border: `1px solid ${cfg.border}` }}
-                  >
-                    {t.status === "completed" ? (
-                      <BadgeCheck className="w-5 h-5" style={{ color: cfg.fg }} />
-                    ) : t.status === "failed" ? (
-                      <XCircle className="w-5 h-5" style={{ color: cfg.fg }} />
-                    ) : (
-                      <Clock className="w-5 h-5" style={{ color: cfg.fg }} />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[10px] uppercase font-bold text-gray-500 tracking-wider">Recharge</div>
-                    <div className="text-xl font-black text-gray-900 leading-tight">
-                      +{Number(t.amountEur).toFixed(2)} €
-                    </div>
-                    {localAmount && (
-                      <div className="text-xs font-bold mt-0.5" style={{ color: BRAND.primaryDark }}>≈ {localAmount}</div>
-                    )}
-                  </div>
-                </div>
-
-                <span
-                  className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wide"
-                  style={{ background: cfg.bg, border: `1px solid ${cfg.border}`, color: cfg.fg }}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: cfg.dot }} />
-                  {cfg.label}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-3 mt-3 pt-3 text-[11px] text-gray-500 flex-wrap" style={{ borderTop: `1px dashed ${BRAND.border}` }}>
-                <span className="flex items-center gap-1">
-                  <Calendar className="w-3 h-3" /> {date}
-                </span>
-                <span className="w-1 h-1 rounded-full bg-gray-300" />
-                <span className="flex items-center gap-1">
-                  <Clock className="w-3 h-3" /> {time}
-                </span>
-              </div>
-            </motion.div>
-          );
-        })}
-      </div>
-    </motion.div>
-  );
-}
-
-/* ────────────────────────────────────────────────────────────────── */
 /* ProfileTab                                                         */
 /* ────────────────────────────────────────────────────────────────── */
 
@@ -2006,7 +1833,7 @@ function TutorialVideoCard() {
 /* Dashboard                                                          */
 /* ────────────────────────────────────────────────────────────────── */
 
-type DashTab = "orders" | "topups" | "profile";
+type DashTab = "orders" | "profile";
 type ViewMode = "list" | "carousel";
 
 const TAB_KEY = "texerra:dashboard:tab:v2";
@@ -2136,7 +1963,7 @@ export default function Dashboard() {
 
   const tabs: { id: DashTab | "partners"; label: string; icon: React.ReactNode }[] = [
     { id: "orders", label: "Vue d’ensemble", icon: <ShoppingBag className="w-4 h-4" /> },
-    { id: "topups", label: "Recharges", icon: <CreditCard className="w-4 h-4" /> },
+    { id: "profile", label: "Profil", icon: <User className="w-4 h-4" /> },
     { id: "partners", label: "Partenaires", icon: <Handshake className="w-4 h-4" /> },
   ];
 
@@ -2156,9 +1983,6 @@ export default function Dashboard() {
               </p>
             </div>
           </div>
-          <button type="button" onClick={() => setTab("profile")} className="inline-flex items-center justify-center gap-2 self-start sm:self-center rounded-xl px-3.5 py-2.5 text-xs font-bold transition-colors" style={{ background: BRAND.surface, color: BRAND.inkMuted, border: "1px solid " + BRAND.border }}>
-            <User className="w-4 h-4" /> Profil et paramètres
-          </button>
         </div>
 
         {/* Notifications récentes : une lecture limitée, actualisée à intervalle modéré */}
@@ -2243,7 +2067,7 @@ export default function Dashboard() {
             const style = isActive
               ? { background: BRAND.ink, color: "#ffffff", boxShadow: "0 4px 12px rgba(17,24,39,0.15)" }
               : { background: BRAND.surface, color: BRAND.inkMuted, border: `1px solid ${BRAND.border}` };
-            if (t.id === "partners") return <Link key={t.id} href="/partners" onClick={() => setTab("orders")} className={className} style={style}>{t.icon} {t.label}</Link>;
+            if (t.id === "partners") return <Link key={t.id} href="/partners" className={className} style={style}>{t.icon} {t.label}</Link>;
             return <button key={t.id} type="button" onClick={() => setTab(t.id)} className={className} style={style}>{t.icon} {t.label}</button>;
           })}
         </div>
@@ -2263,8 +2087,6 @@ export default function Dashboard() {
                   <div className="h-64 rounded-3xl animate-pulse" style={{ background: BRAND.borderSoft }} />
                 </div>
               ) : me ? <ProfileTab me={me} /> : null
-            ) : tab === "topups" ? (
-              <RechargesTab currency={me?.currency} />
             ) : (
               <>
                 {/* ── Tutoriel YouTube rétractable ── */}
