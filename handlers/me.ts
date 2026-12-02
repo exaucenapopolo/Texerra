@@ -1,5 +1,4 @@
 import { Router } from "express";
-import { pushTokenDocumentId } from "../lib/push-notifications.js";
 import { firestoreDb, getAdminAuth } from "../lib/firebase-admin.js";
 import { requireAuth } from "../lib/requireAuth.js";
 import { sendWelcomeEmail, sendPartnerApplicationEmails } from "../lib/mailer.js";
@@ -46,7 +45,6 @@ function formatUser(user: any) {
     countryIso: user.countryIso ?? null,
     countryName: user.countryName ?? null,
     countryFlag: user.countryFlag ?? null,
-    notificationPreferences: { pushEnabled: user.notificationPreferences?.pushEnabled === true, retentionEnabled: user.notificationPreferences?.retentionEnabled !== false },
   };
 }
 
@@ -91,8 +89,6 @@ router.get("/", requireAuth, async (req, res) => {
       ...(detectCountryFromRequest(req) ?? {}),
       createdAt: accountCreatedAt,
       updatedAt: new Date().toISOString(),
-      lastActiveAt: new Date().toISOString(),
-      notificationPreferences: { pushEnabled: false, retentionEnabled: true },
     };
 
     try {
@@ -111,12 +107,6 @@ router.get("/", requireAuth, async (req, res) => {
     }
   } else {
     userData = userDoc.data();
-    const lastActiveAt = userData.lastActiveAt ? new Date(userData.lastActiveAt).getTime() : 0;
-    if (!Number.isFinite(lastActiveAt) || Date.now() - lastActiveAt > 5 * 60 * 1000) {
-      const now = new Date().toISOString();
-      await userRef.set({ lastActiveAt: now }, { merge: true });
-      userData = { ...userData, lastActiveAt: now };
-    }
     // Renseigne les anciens profils sans pays uniquement lorsqu'ils reviennent
     // sur la plateforme. Aucune demande de permission GPS côté navigateur.
     const detectedCountry = detectCountryFromRequest(req);
@@ -254,54 +244,6 @@ router.post("/partner-application", requireAuth, async (req, res) => {
     console.error("[me/partner-application] error:", err);
     res.status(500).json({ error: "Votre demande n'a pas pu être transmise pour le moment. Veuillez réessayer." });
   }
-});
-
-// Enregistrement sécurisé d’un appareil autorisé à recevoir les notifications push.
-router.post("/push-token", requireAuth, async (req, res) => {
-  try {
-    const userId = (req as any).userId as string;
-    const token = String(req.body?.token ?? "").trim();
-    if (token.length < 40 || token.length > 4096) { res.status(400).json({ error: "Jeton de notification invalide." }); return; }
-    const userRef = firestoreDb.collection("users").doc(userId);
-    const tokenRef = userRef.collection("pushTokens").doc(pushTokenDocumentId(token));
-    const existing = await tokenRef.get();
-    if (!existing.exists) { const devices = await userRef.collection("pushTokens").limit(8).get(); if (devices.size >= 8) { res.status(409).json({ error: "Trop d’appareils sont déjà associés à ce compte. Désactivez les notifications sur un ancien appareil." }); return; } }
-    const now = new Date().toISOString();
-    await tokenRef.set({ token, platform: String(req.body?.platform ?? "web").slice(0, 30), userAgent: String(req.headers["user-agent"] ?? "").slice(0, 300), createdAt: existing.exists ? existing.data()?.createdAt ?? now : now, updatedAt: now }, { merge: true });
-    await userRef.set({ notificationPreferences: { pushEnabled: true }, updatedAt: now }, { merge: true });
-    res.json({ ok: true, registered: true });
-  } catch (error) { console.error("[me/push-token] error:", error); res.status(500).json({ error: "Impossible d’enregistrer cet appareil pour les notifications." }); }
-});
-
-router.delete("/push-token", requireAuth, async (req, res) => {
-  try {
-    const userRef = firestoreDb.collection("users").doc((req as any).userId as string);
-    const tokens = await userRef.collection("pushTokens").get();
-    const batch = firestoreDb.batch();
-    tokens.docs.forEach((doc) => batch.delete(doc.ref));
-    batch.set(userRef, { notificationPreferences: { pushEnabled: false }, updatedAt: new Date().toISOString() }, { merge: true });
-    await batch.commit();
-    res.json({ ok: true, pushEnabled: false });
-  } catch (error) { console.error("[me/push-token/delete] error:", error); res.status(500).json({ error: "Impossible de désactiver les notifications." }); }
-});
-
-router.patch("/notification-preferences", requireAuth, async (req, res) => {
-  try {
-    const userId = (req as any).userId as string;
-    const pushEnabled = req.body?.pushEnabled;
-    const retentionEnabled = req.body?.retentionEnabled;
-    if (pushEnabled !== undefined && typeof pushEnabled !== "boolean") { res.status(400).json({ error: "Préférence push invalide." }); return; }
-    if (retentionEnabled !== undefined && typeof retentionEnabled !== "boolean") { res.status(400).json({ error: "Préférence de rappel invalide." }); return; }
-    if (pushEnabled === undefined && retentionEnabled === undefined) { res.status(400).json({ error: "Aucune préférence à modifier." }); return; }
-    const userRef = firestoreDb.collection("users").doc(userId);
-    if (pushEnabled === true) { const tokenCheck = await userRef.collection("pushTokens").limit(1).get(); if (tokenCheck.empty) { res.status(409).json({ error: "Activez d’abord les notifications sur cet appareil." }); return; } }
-    const updates: Record<string, any> = { updatedAt: new Date().toISOString() };
-    if (pushEnabled !== undefined) updates["notificationPreferences.pushEnabled"] = pushEnabled;
-    if (retentionEnabled !== undefined) updates["notificationPreferences.retentionEnabled"] = retentionEnabled;
-    await userRef.update(updates);
-    if (pushEnabled === false) { const tokens = await userRef.collection("pushTokens").get(); const batch = firestoreDb.batch(); tokens.docs.forEach((doc) => batch.delete(doc.ref)); await batch.commit(); }
-    res.json({ ok: true });
-  } catch (error) { console.error("[me/notification-preferences] error:", error); res.status(500).json({ error: "Impossible d’enregistrer vos préférences." }); }
 });
 
 // Notifications in-app : seules les notifications non lues sont renvoyées.

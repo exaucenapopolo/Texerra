@@ -12,5 +12,19 @@
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
-  ]
+  ],
+  "schedules": {
+    "poll-active-sms-orders": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/notifications/scheduled/order-poll",
+      "timezone": "Africa/Douala",
+      "requestMethod": "POST"
+    },
+    "daily-user-retention": {
+      "schedule": "0 11 * * *",
+      "path": "/api/notifications/scheduled/retention",
+      "timezone": "Africa/Douala",
+      "requestMethod": "POST"
+    }
+  }
 }

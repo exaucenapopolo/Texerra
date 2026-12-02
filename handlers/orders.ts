@@ -16,6 +16,7 @@ import { sendSmsCodeEmail, sendCancellationEmail } from "../lib/mailer.js";
 import { requireAuth } from "../lib/requireAuth.js";
 // ➕ Service de commission (calcul sur la MARGE nette)
 import { createCommissionForOrder } from "../lib/affiliate-commission.js";
+import { sendUserPush } from "../lib/push-notifications.js";
 
 const router = Router();
 
@@ -57,7 +58,7 @@ function extractCostUsd(
   }
 }
 
-async function atomicRefundOrder(
+export async function atomicRefundOrder(
   orderId: string,
   userId: string,
   priceNum: number,
@@ -350,6 +351,16 @@ router.get("/:id", requireAuth, async (req, res) => {
 
         if (newlyCompleted) {
           finishOrder(parseInt(order.externalOrderId, 10)).catch(() => {});
+
+          // Alerte push avec le code réellement reçu du fournisseur. Le courriel reste inchangé.
+          sendUserPush(userId, {
+            title: "Votre code SMS est arrivé",
+            body: "Code : " + result.code + " · " + String(order.serviceCode || "Service").toUpperCase() + " · " + String(order.phoneNumber || ""),
+            url: "/dashboard?order=" + encodeURIComponent(orderId),
+            type: "sms_code",
+            tag: "sms-" + orderId,
+            orderId,
+          }).catch((pushErr) => console.error("[orders] SMS push error:", pushErr));
 
           // L'e-mail inclut le vrai code SMS et part après sa réception effective.
           try {

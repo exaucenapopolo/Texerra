@@ -21,6 +21,7 @@ import adminRouter from "../handlers/admin.js";
 //    supplémentaire n'est créée sur Vercel.
 import affiliateRouter from "../handlers/affiliate.js";
 import notificationsRouter from "../handlers/notifications.js";
+import notificationsRouter from "../handlers/notifications.js";
 
 const app = express();
 
@@ -69,6 +70,7 @@ app.use("/api/me", meRouter);
 app.use("/api/countries", countriesRouter);
 app.use("/api/services", servicesRouter);
 app.use("/api/orders", ordersRouter);
+app.use("/api/notifications", notificationsRouter);
 app.use("/api/notifications", notificationsRouter);
 app.use("/api/payments", paymentsRouter);
 app.use("/api/topups", topupsRouter);
