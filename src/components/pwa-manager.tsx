@@ -338,21 +338,7 @@ export default function PwaManager() {
           )}
         </motion.div>
       )}
-            </div>
-            <button type="button" onClick={dismissInstall} aria-label="Fermer" className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#9a9187] transition-colors hover:bg-[#f4eee8] hover:text-[#51473f]">
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <div className="mt-3 flex items-center justify-between gap-3">
-            <button type="button" onClick={dismissInstall} className="px-2 py-2 text-xs font-semibold text-[#94877b] transition-colors hover:text-[#51473f]">
-              Plus tard
-            </button>
-            <button type="button" onClick={installApp} className="inline-flex items-center gap-2 rounded-xl bg-[#c55a34] px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#aa4828]">
-              {isIos ? "Comment installer" : "Installer"} <Download className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </motion.div>
-      )}
+
     </AnimatePresence>
   );
 }

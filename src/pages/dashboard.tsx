@@ -2009,7 +2009,7 @@ function TutorialVideoCard() {
 type DashTab = "orders" | "topups" | "profile";
 type ViewMode = "list" | "carousel";
 
-const TAB_KEY = "texerra:dashboard:tab";
+const TAB_KEY = "texerra:dashboard:tab:v2";
 const FILTER_KEY = "texerra:dashboard:filter";
 const VISIBLE_KEY = "texerra:dashboard:visible";
 const VIEW_KEY = "texerra:dashboard:view";
@@ -2243,7 +2243,7 @@ export default function Dashboard() {
             const style = isActive
               ? { background: BRAND.ink, color: "#ffffff", boxShadow: "0 4px 12px rgba(17,24,39,0.15)" }
               : { background: BRAND.surface, color: BRAND.inkMuted, border: `1px solid ${BRAND.border}` };
-            if (t.id === "partners") return <Link key={t.id} href="/partners" className={className} style={style}>{t.icon} {t.label}</Link>;
+            if (t.id === "partners") return <Link key={t.id} href="/partners" onClick={() => setTab("orders")} className={className} style={style}>{t.icon} {t.label}</Link>;
             return <button key={t.id} type="button" onClick={() => setTab(t.id)} className={className} style={style}>{t.icon} {t.label}</button>;
           })}
         </div>
