@@ -11,7 +11,8 @@ import { Link } from "wouter";
 import { useAppShellBackAction } from "../components/layout";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../lib/auth-context";
-import { svcIconUrl, svcPlaceholderColor } from "../lib/serviceIcons";
+import { svcIconUrl } from "../lib/serviceIcons";
+import { ServiceMark } from "../components/service-mark";
 
 const STORAGE_KEY = "texerra_active_order";
 
@@ -160,7 +161,7 @@ async function postApi<T, B>(url: string, body: B, token?: string): Promise<T> {
   return res.json();
 }
 
-// ─── Icône de service avec fallback ──────────────────────────────────────────
+// ─── Icône de service avec marque premium et fallback SIM ───────────────────
 
 function ServiceIcon({
   service,
@@ -169,33 +170,9 @@ function ServiceIcon({
   service: { name: string; icon?: string | null; iconType?: string };
   size?: "sm" | "md" | "lg";
 }) {
-  const [imgError, setImgError] = useState(false);
   const iconUrl = svcIconUrl(service.icon);
-  const color = svcPlaceholderColor(service.icon);
-
-  const sizeClasses = { sm: "w-6 h-6", md: "w-8 h-8", lg: "w-10 h-10" };
-  const textSizes = { sm: "text-xs", md: "text-sm", lg: "text-base" };
-
-  if (iconUrl && !imgError) {
-    return (
-      <img
-        src={iconUrl}
-        alt={service.name}
-        className={`${sizeClasses[size]} object-contain`}
-        onError={() => setImgError(true)}
-        loading="lazy"
-      />
-    );
-  }
-
-  return (
-    <div
-      className={`${sizeClasses[size]} rounded-lg flex items-center justify-center font-extrabold text-white`}
-      style={{ backgroundColor: color }}
-    >
-      <span className={textSizes[size]}>{service.name[0]?.toUpperCase()}</span>
-    </div>
-  );
+  const markSize = size === "sm" ? "compact" : size === "lg" ? "large" : "standard";
+  return <ServiceMark src={iconUrl} label={service.name} size={markSize} />;
 }
 
 // ─── Étapes ──────────────────────────────────────────────────────────────────
@@ -690,7 +667,7 @@ export default function Order() {
                   </button>
                 </motion.div>
               ) : (
-                <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-7 gap-2 max-h-[500px] overflow-y-auto pr-1">
+                <div className="grid grid-cols-3 min-[390px]:grid-cols-4 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-7 gap-2.5 max-h-[500px] overflow-y-auto pr-1">
                   {filteredServices.map((service, index) => {
                     const unavail = !service.available;
                     return (
@@ -708,7 +685,7 @@ export default function Order() {
                         onFocus={() => !unavail && prefetchCountries(service.code)}
                         onClick={() => goToCountries(service)}
                         disabled={unavail}
-                        className={`group relative flex flex-col items-center justify-center gap-1.5 p-2 border rounded-xl transition-all text-center ${
+                        className={`group relative flex min-h-[104px] flex-col items-center justify-center gap-2 p-2.5 border rounded-xl transition-all text-center ${
                           unavail
                             ? "border-border bg-secondary/50 opacity-40 cursor-not-allowed"
                             : "border-border bg-white hover:border-primary/50 hover:bg-primary/[0.03] hover:shadow-md cursor-pointer"
@@ -719,10 +696,10 @@ export default function Order() {
                             ?
                           </span>
                         )}
-                        <div className="w-8 h-8 flex items-center justify-center">
+                        <div className="flex h-10 w-10 items-center justify-center">
                           <ServiceIcon service={service} size="md" />
                         </div>
-                        <span className="text-[10px] font-semibold text-foreground/80 group-hover:text-foreground transition-colors line-clamp-2 leading-tight w-full">
+                        <span className="w-full text-[11px] font-semibold leading-snug text-foreground/85 transition-colors line-clamp-2 group-hover:text-foreground">
                           {service.name}
                         </span>
                         {service.priceFrom != null && !unavail && (

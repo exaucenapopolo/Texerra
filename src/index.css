@@ -373,10 +373,10 @@ a:focus-visible,
 
 /* ─── Texerra mobile application design system v2 ─── */
 :root {
-  --app-canvas: #eeece6;
-  --app-surface: #f8f6f0;
-  --app-surface-raised: #fbf9f4;
-  --app-border: #ded8ce;
+  --app-canvas: #eae7df;
+  --app-surface: #f3f0e8;
+  --app-surface-raised: #f7f4ed;
+  --app-border: #d9d2c6;
   --app-ink: #292722;
   --app-muted: #756e65;
   --app-brand: #b95634;
@@ -665,4 +665,42 @@ a:focus-visible,
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+
+/* ─── Additional material surfaces and launcher spacing ─── */
+.service-mark {
+  border: 1px solid #ded5c9;
+  background: linear-gradient(145deg, #f9f6ef 0%, #eee8dd 100%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 74%), 0 1px 2px rgb(65 49 34 / 5%);
+}
+
+.service-mark img {
+  display: block;
+  max-width: 72%;
+  max-height: 72%;
+}
+
+@media (max-width: 1023px) {
+  .app-support-fab {
+    bottom: calc(10rem + env(safe-area-inset-bottom));
+  }
+
+  /* HubSpot is repositioned by PwaManager as soon as its iframe container exists. */
+  #hubspot-messages-iframe-container.texerra-hubspot-offset {
+    bottom: calc(5.1rem + env(safe-area-inset-bottom)) !important;
+    right: 14px !important;
+  }
+}
+
+@media (min-width: 1024px) {
+  .app-support-fab {
+    bottom: 1.5rem;
+  }
+}
+
+
+.app-sidebar .bg-white,
+.app-topbar .bg-white {
+  background-color: var(--app-surface-raised) !important;
 }

@@ -3,13 +3,14 @@ import { useMeta } from "../lib/use-meta";
 import { auth } from "../lib/firebase";
 import {
   Wallet, Plus, ArrowRight, ArrowLeft, CheckCircle2, Clock, Loader2, ExternalLink,
-  User, Mail, Phone, RefreshCw, XCircle, AlertCircle, Sparkles, Receipt,
+  User, Mail, RefreshCw, XCircle, AlertCircle, Sparkles, Receipt,
   LayoutGrid, List, CreditCard, Smartphone, Shield, Lock, Check, Zap, Globe
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query";
 import { useAuth } from "../lib/auth-context";
 import { useAppShellBackAction } from "../components/layout";
+import { SimCardGlyph } from "../components/service-mark";
 import { getCurrency, formatLocalAmount, TEXERRA_FX } from "../lib/currencies";
 
 /* ────────────────────────────────────────────────────────────────── */
@@ -79,9 +80,10 @@ const BRAND = {
   /* Neutres */
   ink: "#1F2937",
   inkMuted: "#6B7280",
-  border: "#DED8CE",
-  bg: "#EEECE6",
-  bg2: "#E8E5DD",
+  border: "#D9D2C6",
+  bg: "#EAE7DF",
+  bg2: "#E5E1D8",
+  surface: "#F7F4ED",
 };
 
 /** Accent unique selon méthode : orange OU bleu, jamais mélangés */
@@ -140,12 +142,18 @@ interface UserProfile {
 function MobileMoneyIcon({ className = "" }: { className?: string }) {
   return (
     <svg viewBox="0 0 44 44" className={className} fill="none" aria-hidden="true">
-      <rect width="44" height="44" rx="10" fill={BRAND.primarySoft} />
-      <rect x="14" y="10" width="16" height="24" rx="3.2" stroke={BRAND.primary} strokeWidth="1.8" fill="#fff" />
-      <circle cx="22" cy="29" r="1.4" fill={BRAND.primary} />
-      <rect x="17" y="14" width="10" height="10" rx="1.6" fill={BRAND.primary} opacity="0.14" />
-      <path d="M26.5 8.5 q3.5 3.5 0 7" stroke={BRAND.primary} strokeWidth="1.6" strokeLinecap="round" fill="none" />
-      <path d="M29.5 6.5 q5 5 0 11" stroke={BRAND.primary} strokeWidth="1.6" strokeLinecap="round" fill="none" opacity="0.55" />
+      <rect width="44" height="44" rx="11" fill="#EEE8DE" />
+      <path
+        d="M10.5 12.5h23a3.5 3.5 0 0 1 3.5 3.5v15a3.5 3.5 0 0 1-3.5 3.5h-23A3.5 3.5 0 0 1 7 31V16a3.5 3.5 0 0 1 3.5-3.5Z"
+        fill="#F9F6EF"
+        stroke="#A9785A"
+        strokeWidth="1.4"
+      />
+      <path d="M7.5 18h29" stroke="#A9785A" strokeWidth="1.35" />
+      <path d="M12 23h8M12 27h5" stroke="#B95634" strokeWidth="1.6" strokeLinecap="round" />
+      <rect x="24" y="22" width="12" height="9" rx="2.5" fill="#E4ECE6" stroke="#5C7B69" strokeWidth="1.2" />
+      <circle cx="28" cy="26.5" r="1.15" fill="#5C7B69" />
+      <path d="M31.5 10.5h5M34 8v5" stroke="#B95634" strokeWidth="1.35" strokeLinecap="round" />
     </svg>
   );
 }
@@ -501,7 +509,7 @@ function PaymentBrandButton({
       whileTap={{ scale: 0.96 }}
       className="relative p-2 rounded-2xl transition-colors overflow-hidden group"
       style={{
-        background: selected ? BRAND.coolSoft : "#ffffff",
+        background: selected ? BRAND.coolSoft : BRAND.surface,
         border: selected ? `2px solid ${BRAND.cool}` : `1px solid ${BRAND.border}`,
         boxShadow: selected ? `0 10px 28px ${BRAND.cool}33` : "0 1px 2px rgba(15,23,42,0.04)",
       }}
@@ -1647,12 +1655,12 @@ export default function WalletPage() {
                     style={
                       paymentMethod === "mobile_money"
                         ? {
-                            background: `linear-gradient(135deg, ${BRAND.primarySoft}, #ffffff 70%)`,
+                            background: `linear-gradient(135deg, ${BRAND.primarySoft}, ${BRAND.surface} 70%)`,
                             border: `2px solid ${BRAND.primary}`,
                             boxShadow: `0 10px 28px ${BRAND.primary}26`,
                           }
                         : {
-                            background: "#ffffff",
+                            background: BRAND.surface,
                             border: `1px solid ${BRAND.border}`,
                           }
                     }
@@ -1837,7 +1845,7 @@ export default function WalletPage() {
                                 border: `1px solid ${accent.dark}`
                               }
                             : {
-                                background: "#ffffff",
+                                background: BRAND.surface,
                                 border: `1px solid ${BRAND.border}`,
                                 color: BRAND.ink
                               }
@@ -2065,7 +2073,7 @@ export default function WalletPage() {
                       {me?.phone && <span className="ml-2 text-xs text-green-600 font-normal">• pré-rempli</span>}
                     </label>
                     <div className="relative">
-                      <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                      <SimCardGlyph className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9b684d]" />
                       <input
                         type="tel" required placeholder="+237 6 XX XX XX XX"
                         value={form.mobile}

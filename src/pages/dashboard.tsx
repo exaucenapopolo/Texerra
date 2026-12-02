@@ -5,13 +5,14 @@ import { auth } from "../lib/firebase";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   CheckCircle2, Clock, XCircle, Loader2, Copy, RefreshCw, Plus, Wallet,
-  ArrowRight, ShoppingBag, User, Pencil, X, Phone, Globe, CreditCard,
+  ArrowRight, ShoppingBag, User, Pencil, X, Globe, CreditCard,
   Filter, Search, Sparkles, Receipt, Calendar, BadgeCheck, Activity,
   ChevronDown, ChevronUp, Info, ShoppingCart, TrendingUp, ArrowLeft,
   ArrowUpDown, LayoutList, GalleryHorizontal, ChevronLeft, ChevronRight,
   PlayCircle, ExternalLink, Users, Handshake, Bell,
 } from "lucide-react";
 import { Link } from "wouter";
+import { ServiceMark, SimCardGlyph } from "../components/service-mark";
 import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query";
 import { CURRENCIES, getCurrency } from "../lib/currencies";
 
@@ -43,10 +44,10 @@ const BRAND = {
 
   ink: "#292722",
   inkMuted: "#756E65",
-  border: "#DED8CE",
-  borderSoft: "#EAE5DC",
-  surface: "#F8F6F0",
-  canvas: "#EEECE6",
+  border: "#D9D2C6",
+  borderSoft: "#EEE9DF",
+  surface: "#F7F4ED",
+  canvas: "#EAE7DF",
 };
 
 /* ────────────────────────────────────────────────────────────────── */
@@ -832,8 +833,6 @@ function ActiveOrderCard({ orderId, currency }: { orderId: string; currency?: st
   const queryClient = useQueryClient();
   const [copied, setCopied] = useState<string>("");
   const [remaining, setRemaining] = useState<string | null>(null);
-  const [imageError, setImageError] = useState(false);
-
   const { data: order } = useQuery<Order>({
     queryKey: [`/api/orders/${orderId}`],
     queryFn: async () => {
@@ -907,16 +906,7 @@ function ActiveOrderCard({ orderId, currency }: { orderId: string; currency?: st
       <div className="p-5">
         <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
           <div className="flex items-center gap-3 min-w-0 flex-1">
-            <div
-              className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 overflow-hidden"
-              style={{ background: BRAND.borderSoft, border: `1px solid ${BRAND.border}` }}
-            >
-              {!imageError && iconUrl ? (
-                <img src={iconUrl} alt={order.serviceCode} onError={() => setImageError(true)} className="w-7 h-7 object-contain" />
-              ) : (
-                <span className="text-sm font-bold text-gray-400 uppercase">{order.serviceCode?.slice(0, 2)}</span>
-              )}
-            </div>
+            <ServiceMark src={iconUrl} label={displayService} size="large" />
             <div className="min-w-0">
               <div className="font-bold text-base text-gray-900 truncate">{displayService}</div>
               <div className="text-xs text-gray-500 flex items-center gap-1.5 mt-0.5 flex-wrap">
@@ -945,9 +935,14 @@ function ActiveOrderCard({ orderId, currency }: { orderId: string; currency?: st
             className="flex items-center justify-between gap-3 rounded-xl px-4 py-3 mb-3"
             style={{ background: BRAND.borderSoft, border: `1px solid ${BRAND.border}` }}
           >
-            <div className="flex flex-col min-w-0">
-              <span className="text-[10px] uppercase font-bold text-gray-500 tracking-wider mb-0.5">Numéro attribué</span>
-              <span className="font-mono font-bold text-base tracking-wide text-gray-900 break-all">{order.phoneNumber}</span>
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#ded4c7] bg-[#eee7dc] text-[#9b684d]">
+                <SimCardGlyph className="h-5 w-5" />
+              </span>
+              <div className="flex min-w-0 flex-col">
+                <span className="text-[10px] uppercase font-bold text-gray-500 tracking-wider mb-0.5">Numéro attribué</span>
+                <span className="font-mono font-bold text-base tracking-wide text-gray-900 break-all">{order.phoneNumber}</span>
+              </div>
             </div>
             <button
               onClick={() => copyText(order.phoneNumber!, "phone")}
@@ -1010,8 +1005,6 @@ function PastOrderCard({
   onToggleExpand: () => void;
 }) {
   const [copied, setCopied] = useState<string>("");
-  const [imageError, setImageError] = useState(false);
-
   const meta = getStatusMeta(order.status);
   const date = new Date(order.createdAt).toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric" });
   const iconUrl = svcIconUrl(order.serviceCode, order.serviceIcon);
@@ -1046,16 +1039,7 @@ function PastOrderCard({
         className="w-full flex items-center gap-3 p-4 text-left transition-colors hover:bg-gray-50"
         aria-expanded={expanded}
       >
-        <div
-          className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 overflow-hidden"
-          style={{ background: BRAND.borderSoft, border: `1px solid ${BRAND.border}` }}
-        >
-          {!imageError && iconUrl ? (
-            <img src={iconUrl} alt={order.serviceCode} onError={() => setImageError(true)} className="w-6 h-6 object-contain" />
-          ) : (
-            <span className="text-xs font-bold text-gray-400 uppercase">{order.serviceCode?.slice(0, 2)}</span>
-          )}
-        </div>
+        <ServiceMark src={iconUrl} label={displayService} size="standard" />
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
@@ -1133,7 +1117,7 @@ function PastOrderCard({
                   className="rounded-xl p-3 min-w-0"
                   style={{ background: BRAND.borderSoft, border: `1px solid ${BRAND.border}` }}
                 >
-                  <div className="text-[10px] uppercase font-bold text-gray-500 tracking-wider mb-1">Numéro utilisé</div>
+                  <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-500"><SimCardGlyph className="h-3.5 w-3.5 text-[#9b684d]" /> Numéro utilisé</div>
                   {order.phoneNumber ? (
                     <>
                       <div className="font-mono font-bold text-xs text-gray-900 mb-2 break-all">{order.phoneNumber}</div>
@@ -1635,7 +1619,7 @@ function ProfileTab({ me }: { me: UserProfile }) {
           {/* Téléphone */}
           <div>
             <label className="text-[11px] font-bold text-gray-500 uppercase tracking-widest mb-1 flex items-center gap-1.5">
-              <Phone className="w-3.5 h-3.5" /> Numéro de téléphone
+              <SimCardGlyph className="h-3.5 w-3.5 text-[#9b684d]" /> Numéro de téléphone
             </label>
             <p className="text-[11px] text-gray-500 mb-2">Utilisé automatiquement pour vos recharges Mobile Money.</p>
             {editing === "phone" ? (
