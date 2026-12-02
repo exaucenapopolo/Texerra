@@ -204,7 +204,7 @@ export async function createCommissionForOrder(
       });
 
       if (commercialUserId) {
-        const firstName = String(commercialData.name ?? "").trim().split(/\\s+/)[0] || "Bonjour";
+        const firstName = String(commercialData.name ?? "").trim().split(/\s+/)[0] || "Bonjour";
         await recordUserCommunication(commercialUserId, {
           channel: "email",
           status: sent ? "sent" : "failed",
