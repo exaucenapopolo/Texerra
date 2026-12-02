@@ -4,6 +4,7 @@ import { requireAdmin } from "../lib/requireAuth.js";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { sendAdminContactEmail } from "../lib/mailer.js";
 import { sendUserPush } from "../lib/push-notifications.js";
+import { recordUserCommunication } from "../lib/user-communication-history.js";
 
 const router = Router();
 
@@ -238,17 +239,54 @@ async function getProfileOrderCounts(userId: string): Promise<{ total: number; c
   };
 }
 
-async function getProfileContactHistory(userRef: FirebaseFirestore.DocumentReference, limit = 20) {
+async function getProfileContactHistory(userRef: FirebaseFirestore.DocumentReference, limit = 60) {
   const history = userRef.collection("contactHistory");
-  try {
-    const snap = await history.orderBy("createdAt", "desc").limit(limit).get();
-    return snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-  } catch (error) {
-    console.warn("Profile contact history ordered query failed; bounded fallback:", error);
-    const snap = await history.limit(limit).get();
-    return snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }))
-      .sort((a: any, b: any) => profileDateMillis(b.createdAt) - profileDateMillis(a.createdAt));
+  const notifications = userRef.collection("notifications");
+  const [historySnap, notificationSnap] = await Promise.all([
+    history.orderBy("createdAt", "desc").limit(limit).get().catch(async (error) => {
+      console.warn("Profile contact history ordered query failed; bounded fallback:", error);
+      return history.limit(limit).get();
+    }),
+    notifications.orderBy("createdAt", "desc").limit(limit).get().catch(async (error) => {
+      console.warn("Profile notifications ordered query failed; bounded fallback:", error);
+      return notifications.limit(limit).get();
+    }),
+  ]);
+
+  const entries = historySnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }) as any);
+  const knownNotificationIds = new Set(entries.map((item) => String(item.notificationId ?? "")).filter(Boolean));
+  const signature = (item: any) => [
+    String(item.subject ?? item.title ?? "").trim().toLowerCase().replace(/\\s+/g, " "),
+    String(item.message ?? "").trim().toLowerCase().replace(/\\s+/g, " "),
+    profileDateMillis(item.createdAt),
+  ].join("|");
+  const knownSignatures = new Set(entries.map(signature));
+
+  for (const doc of notificationSnap.docs) {
+    const item = doc.data() as any;
+    if (knownNotificationIds.has(doc.id) || knownSignatures.has(signature({
+      subject: item.title,
+      message: item.message,
+      createdAt: item.createdAt,
+    }))) continue;
+
+    entries.push({
+      id: "notification-" + doc.id,
+      notificationId: doc.id,
+      channel: "in_app",
+      status: item.read === true ? "read" : "unread",
+      source: item.type === "admin_message" ? "manual" : "automatic",
+      templateId: item.type ?? "notification",
+      subject: item.title ?? "Notification Texerra",
+      message: item.message ?? "",
+      orderId: item.orderId ?? null,
+      createdAt: item.createdAt ?? null,
+    });
   }
+
+  return entries
+    .sort((a: any, b: any) => profileDateMillis(b.createdAt) - profileDateMillis(a.createdAt))
+    .slice(0, limit);
 }
 
 /* ────────────────────────────────────────────────────────────────── */
@@ -436,6 +474,40 @@ router.get("/objectives", requireAdmin, async (req: Request, res: Response) => {
   }
 });
 
+/**
+ * GET /api/admin/objectives/previous-month?month=YYYY-MM
+ * Retourne les résultats réels du mois complet précédent pour préparer une cible.
+ * Cette lecture est déclenchée uniquement à la demande, sans alourdir le rafraîchissement du tableau.
+ */
+router.get("/objectives/previous-month", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const monthKey = String(req.query.month ?? "");
+    if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(monthKey)) {
+      res.status(400).json({ error: "Mois invalide. Format attendu : YYYY-MM." });
+      return;
+    }
+    const [year, month] = monthKey.split("-").map(Number);
+    if (year < 2020 || year > 2100) {
+      res.status(400).json({ error: "Année hors limites." });
+      return;
+    }
+    const previousDate = new Date(Date.UTC(year, month - 2, 1));
+    const previousYear = previousDate.getUTCFullYear();
+    const previousMonth = previousDate.getUTCMonth() + 1;
+    const daysInMonth = getDaysInMonth(previousYear, previousMonth);
+    const actual = await readMonthlyObjectiveMetrics(previousYear, previousMonth, daysInMonth);
+    res.json({
+      month: monthKey,
+      previousMonth: `${previousYear}-${String(previousMonth).padStart(2, "0")}`,
+      actual,
+      daysInMonth,
+    });
+  } catch (err) {
+    console.error("Admin previous-month objective metrics error:", err);
+    res.status(500).json({ error: "Impossible de calculer les résultats du mois précédent." });
+  }
+});
+
 /** Crée ou met à jour les six objectifs du mois sélectionné. */
 router.put("/objectives", requireAdmin, async (req: Request, res: Response) => {
   try {
@@ -478,6 +550,24 @@ router.put("/objectives", requireAdmin, async (req: Request, res: Response) => {
       error: "Impossible d'enregistrer les objectifs mensuels",
       details: err instanceof Error ? err.message : String(err),
     });
+  }
+});
+
+/** Supprime uniquement la configuration d'objectif du mois demandé. */
+router.delete("/objectives", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const monthKey = String(req.query.month ?? "");
+    if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(monthKey)) {
+      res.status(400).json({ error: "Mois invalide. Format attendu : YYYY-MM." });
+      return;
+    }
+    const ref = firestoreDb.collection("adminMonthlyObjectives").doc(monthKey);
+    const existing = await ref.get();
+    if (existing.exists) await ref.delete();
+    res.json({ ok: true, month: monthKey, deleted: existing.exists });
+  } catch (err) {
+    console.error("Admin monthly objective reset error:", err);
+    res.status(500).json({ error: "Impossible de réinitialiser les objectifs du mois." });
   }
 });
 
@@ -1216,7 +1306,7 @@ router.get("/users/:id/profile", requireAdmin, async (req: Request, res: Respons
       };
     });
 
-    const contactHistory = await getProfileContactHistory(userRef, 20).catch((error) => {
+    const contactHistory = await getProfileContactHistory(userRef, 60).catch((error) => {
       console.warn("Admin profile: contact history unavailable:", error);
       dataWarnings.push("L'historique des contacts n'a pas pu être chargé.");
       return [];
@@ -1274,15 +1364,50 @@ router.post("/contact/email", requireAdmin, async (req: Request, res: Response) 
     const message = String(req.body?.message ?? "").trim().slice(0, 12000);
     const templateId = String(req.body?.templateId ?? "custom").slice(0, 80);
     if (!userId || !subject || !message) { res.status(400).json({ error: "Destinataire, objet et message sont obligatoires." }); return; }
-    const userSnap = await firestoreDb.collection("users").doc(userId).get();
+    const userRef = firestoreDb.collection("users").doc(userId);
+    const userSnap = await userRef.get();
     if (!userSnap.exists) { res.status(404).json({ error: "Utilisateur introuvable." }); return; }
     const user = userSnap.data()!;
     const email = String(user.email ?? "").trim();
     if (!email) { res.status(400).json({ error: "Cet utilisateur n'a pas d'adresse e-mail." }); return; }
+
+    const normalizeMessage = (value: unknown) => String(value ?? "").trim().toLowerCase().replace(/\\s+/g, " ");
+    const recentHistory = await userRef.collection("contactHistory")
+      .where("channel", "==", "email")
+      .orderBy("createdAt", "desc")
+      .limit(100)
+      .get()
+      .catch(async (error) => {
+        console.warn("Email duplicate check ordered query failed; bounded fallback:", error);
+        return userRef.collection("contactHistory").where("channel", "==", "email").limit(100).get();
+      });
+    const duplicate = recentHistory.docs
+      .map((doc) => ({ id: doc.id, ...doc.data() } as any))
+      .filter((item) => item.status === "sent")
+      .find((item) =>
+        normalizeMessage(item.subject) === normalizeMessage(subject) &&
+        normalizeMessage(item.message) === normalizeMessage(message)
+      );
+
+    if (duplicate && req.body?.allowDuplicate !== true) {
+      res.status(409).json({
+        code: "DUPLICATE_MESSAGE",
+        lastSentAt: duplicate.createdAt ?? null,
+        error: "Ce même e-mail a déjà été envoyé à cet utilisateur. Confirmez explicitement si vous souhaitez le renvoyer.",
+      });
+      return;
+    }
+
     const sent = await sendAdminContactEmail({ to: email, name: String(user.name ?? "cher client"), subject, message });
-    const log = { channel: "email", status: "sent", templateId, subject, message, recipient: email, recipientName: String(user.name ?? ""), resendId: sent.id ?? null, createdAt: new Date().toISOString() };
+    const now = new Date().toISOString();
+    const log = {
+      channel: "email", status: "sent", source: "manual", templateId, subject, message,
+      recipient: email, recipientName: String(user.name ?? ""), resendId: sent.id ?? null,
+      duplicateOverride: Boolean(duplicate && req.body?.allowDuplicate === true),
+      createdAt: now,
+    };
     const batch = firestoreDb.batch();
-    const historyRef = firestoreDb.collection("users").doc(userId).collection("contactHistory").doc();
+    const historyRef = userRef.collection("contactHistory").doc();
     batch.set(historyRef, log);
     const globalRef = firestoreDb.collection("admin_contact_logs").doc(historyRef.id);
     batch.set(globalRef, { ...log, userId });
@@ -1327,9 +1452,9 @@ router.post("/contact/push", requireAdmin, async (req: Request, res: Response) =
     const notificationRef = userRef.collection("notifications").doc();
     const historyRef = userRef.collection("contactHistory").doc();
     const log = {
-      channel: "push", status: "sent", templateId, subject: title, message,
+      channel: "push", status: "sent", source: "manual", templateId, subject: title, message,
       recipient: user.email ?? "", recipientName: String(user.name ?? ""),
-      pushSuccessCount: sent.successCount, createdAt: now,
+      pushSuccessCount: sent.successCount, notificationId: notificationRef.id, createdAt: now,
     };
     const batch = firestoreDb.batch();
     batch.set(notificationRef, {
@@ -1376,9 +1501,24 @@ router.post("/notifications", requireAdmin, async (req: Request, res: Response) 
     const title = String(req.body?.title ?? "").trim().slice(0, 120);
     const message = String(req.body?.message ?? "").trim().slice(0, 1500);
     if (!userId || !title || !message) { res.status(400).json({ error: "Utilisateur, titre et message obligatoires." }); return; }
-    const ref = firestoreDb.collection("users").doc(userId).collection("notifications").doc();
-    await ref.set({ id: ref.id, type: "admin_message", title, message, read: false, createdAt: new Date().toISOString() });
-    res.json({ ok: true, id: ref.id });
+    const userRef = firestoreDb.collection("users").doc(userId);
+    const userSnap = await userRef.get();
+    if (!userSnap.exists) { res.status(404).json({ error: "Utilisateur introuvable." }); return; }
+    const now = new Date().toISOString();
+    const notificationRef = userRef.collection("notifications").doc();
+    const historyRef = userRef.collection("contactHistory").doc();
+    const user = userSnap.data()!;
+    const log = {
+      channel: "in_app", status: "sent", source: "manual", templateId: "admin_in_app",
+      subject: title, message, recipient: user.email ?? "", recipientName: String(user.name ?? ""),
+      notificationId: notificationRef.id, createdAt: now,
+    };
+    const batch = firestoreDb.batch();
+    batch.set(notificationRef, { id: notificationRef.id, type: "admin_message", title, message, read: false, createdAt: now });
+    batch.set(historyRef, log);
+    batch.set(firestoreDb.collection("admin_contact_logs").doc(historyRef.id), { ...log, userId });
+    await batch.commit();
+    res.json({ ok: true, id: notificationRef.id });
   } catch (err) {
     console.error("Admin notification error:", err);
     res.status(500).json({ error: "Impossible d'envoyer la notification." });
