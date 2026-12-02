@@ -9,6 +9,7 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query";
 import { useAuth } from "../lib/auth-context";
+import { useAppShellBackAction } from "../components/layout";
 import { getCurrency, formatLocalAmount, TEXERRA_FX } from "../lib/currencies";
 
 /* ────────────────────────────────────────────────────────────────── */
@@ -59,11 +60,11 @@ const UNIQUE_CURRENCY_TO_COUNTRY: Record<string, string> = {
 /* ── Palette : chaque couleur reste dans SA famille, pas de mélange ── */
 const BRAND = {
   /* Orange — Mobile Money */
-  primary: "#C55A34",
-  primaryDark: "#A84A28",
-  primaryDeep: "#7C2D12",
-  primaryLight: "#E8A47F",
-  primarySoft: "#FBEEE7",
+  primary: "#B95634",
+  primaryDark: "#944326",
+  primaryDeep: "#6F3325",
+  primaryLight: "#D99A79",
+  primarySoft: "#F2E5DA",
 
   /* Bleu — Cartes & PayPal */
   cool: "#2563EB",
@@ -78,9 +79,9 @@ const BRAND = {
   /* Neutres */
   ink: "#1F2937",
   inkMuted: "#6B7280",
-  border: "#E7E2D9",
-  bg: "#FAF7F2",
-  bg2: "#F2EDE4",
+  border: "#DED8CE",
+  bg: "#EEECE6",
+  bg2: "#E8E5DD",
 };
 
 /** Accent unique selon méthode : orange OU bleu, jamais mélangés */
@@ -1424,13 +1425,18 @@ export default function WalletPage() {
     queryClient.invalidateQueries({ queryKey: ["/api/topups"] });
   };
 
-  const handleBack = () => {
+  const handleBack = useCallback(() => {
     if (window.history.length > 1) {
       window.history.back();
     } else {
       window.location.href = "/dashboard";
     }
-  };
+  }, []);
+  const setAppShellBackAction = useAppShellBackAction();
+  useEffect(() => {
+    setAppShellBackAction(() => handleBack);
+    return () => setAppShellBackAction(null);
+  }, [handleBack, setAppShellBackAction]);
 
   const historyTopups = (topups ?? []).filter(t => t.id !== pendingTopupId || step === "select");
   const balanceLocal = me && me.balance !== undefined && me.currency && me.currency !== "EUR"
@@ -1445,43 +1451,8 @@ export default function WalletPage() {
   const holderName = (me?.name || user?.displayName || "Utilisateur").toUpperCase();
 
   return (
-    <div
-      className="relative min-h-screen w-full"
-      style={{ background: `linear-gradient(180deg, ${BRAND.bg} 0%, ${BRAND.bg2} 100%)` }}
-    >
-      <AnimatedBackground />
-
-      <div className="relative max-w-3xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
-        {/* Bouton retour */}
-        <motion.button
-          initial={{ opacity: 0, x: -8 }}
-          animate={{ opacity: 1, x: 0 }}
-          whileHover={{ x: -2 }}
-          whileTap={{ scale: 0.97 }}
-          onClick={handleBack}
-          className="inline-flex items-center gap-2 mb-6 px-4 py-2.5 rounded-2xl bg-white/80 backdrop-blur-sm text-sm font-semibold text-foreground transition-all group"
-          style={{ border: `1px solid ${BRAND.border}` }}
-        >
-          <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
-          Retour
-        </motion.button>
-
-        {/* Header */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-5 mb-8"
-        >
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-foreground tracking-tight">
-              Portefeuille
-            </h1>
-            <p className="text-muted-foreground text-sm sm:text-base mt-1">
-              Gérez votre solde et rechargez votre compte en toute sécurité.
-            </p>
-          </div>
-          <MoneyIllustration slot={slot} />
-        </motion.div>
+    <div className="relative min-h-full w-full bg-transparent">
+      <div className="relative max-w-4xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6">
 
         {/* ═══════════════════════════════════════════════════════════════
          * CARTE SOLDE — Design "Visa/Mastercard" avec puce EMV
@@ -1496,7 +1467,7 @@ export default function WalletPage() {
           style={{
             background: `linear-gradient(135deg, ${BRAND.primary} 0%, ${BRAND.primaryDeep} 100%)`,
             aspectRatio: "1.75 / 1",
-            maxHeight: 260,
+            maxHeight: 212,
           }}
         >
           {/* Cercles décoratifs (comme sur les cartes premium) */}
@@ -1524,7 +1495,7 @@ export default function WalletPage() {
             transition={{ duration: 1.1, ease: "easeOut" }}
           />
 
-          <div className="relative h-full flex flex-col p-6 sm:p-7">
+          <div className="relative h-full flex flex-col p-4 sm:p-5">
             {/* Rangée du haut : wordmark + puce */}
             <div className="flex items-start justify-between">
               <div>

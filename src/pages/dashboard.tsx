@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
+import { useAppShellBackAction } from "../components/layout";
 import { useMeta } from "../lib/use-meta";
 import { auth } from "../lib/firebase";
 import { motion, AnimatePresence } from "framer-motion";
@@ -19,33 +20,33 @@ import { CURRENCIES, getCurrency } from "../lib/currencies";
 /* ────────────────────────────────────────────────────────────────── */
 
 const BRAND = {
-  primary: "#C55A34",
-  primaryDark: "#A84A28",
-  primaryDeep: "#7C2D12",
-  primaryLight: "#E8A47F",
-  primarySoft: "#FBEEE7",
+  primary: "#B95634",
+  primaryDark: "#944326",
+  primaryDeep: "#6F3325",
+  primaryLight: "#D99A79",
+  primarySoft: "#F2E5DA",
 
-  cool: "#2563EB",
-  coolDark: "#1D4ED8",
-  coolSoft: "#EFF6FF",
-  coolBorder: "#BFDBFE",
+  cool: "#416477",
+  coolDark: "#29495B",
+  coolSoft: "#E6EDF0",
+  coolBorder: "#CBD9DE",
 
-  success: "#16A34A",
-  successSoft: "#DCFCE7",
-  successBorder: "#86EFAC",
-  warn: "#D97706",
-  warnSoft: "#FEF3C7",
-  warnBorder: "#FCD34D",
-  danger: "#DC2626",
-  dangerSoft: "#FEE2E2",
-  dangerBorder: "#FCA5A5",
+  success: "#317A68",
+  successSoft: "#E0EEE8",
+  successBorder: "#B9D4C8",
+  warn: "#A76C2C",
+  warnSoft: "#F3EBDD",
+  warnBorder: "#E5D0AC",
+  danger: "#B74E45",
+  dangerSoft: "#F4E5E1",
+  dangerBorder: "#E6C7C1",
 
-  ink: "#111827",
-  inkMuted: "#6B7280",
-  border: "#E5E7EB",
-  borderSoft: "#F3F4F6",
-  surface: "#FFFFFF",
-  canvas: "#F9FAFB",
+  ink: "#292722",
+  inkMuted: "#756E65",
+  border: "#DED8CE",
+  borderSoft: "#EAE5DC",
+  surface: "#F8F6F0",
+  canvas: "#EEECE6",
 };
 
 /* ────────────────────────────────────────────────────────────────── */
@@ -1912,80 +1913,6 @@ function OrderCardSkeleton() {
 }
 
 /* ────────────────────────────────────────────────────────────────── */
-/* Navigation mobile du bas                                           */
-/* ────────────────────────────────────────────────────────────────── */
-
-function MobileNav({
-  currentTab,
-  onSelectTab,
-}: {
-  currentTab: DashTab;
-  onSelectTab: (t: DashTab) => void;
-}) {
-  return (
-    <div
-      className="fixed bottom-0 inset-x-0 z-40 sm:hidden px-3 pb-[max(env(safe-area-inset-bottom),10px)] pt-2"
-      style={{
-        background: "linear-gradient(180deg, rgba(249,250,251,0) 0%, rgba(249,250,251,0.96) 25%, rgba(249,250,251,1) 100%)",
-      }}
-    >
-      <div
-        className="flex items-center gap-2 rounded-3xl p-1.5"
-        style={{
-          background: BRAND.surface,
-          border: `1px solid ${BRAND.border}`,
-          boxShadow: "0 8px 28px rgba(0,0,0,0.08)",
-        }}
-      >
-        {/* Recharges */}
-        <button
-          onClick={() => onSelectTab("topups")}
-          className="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 rounded-2xl transition-all active:scale-95"
-          style={
-            currentTab === "topups"
-              ? { background: BRAND.primarySoft, color: BRAND.primaryDark }
-              : { color: BRAND.inkMuted }
-          }
-          aria-label="Historique des recharges"
-        >
-          <CreditCard className="w-5 h-5" />
-          <span className="text-[10px] font-bold">Recharges</span>
-        </button>
-
-        {/* Nouveau numéro — action principale */}
-        <Link
-          href="/order"
-          className="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 rounded-2xl text-white transition-all active:scale-95"
-          style={{
-            background: BRAND.primary,
-            boxShadow: "0 6px 16px rgba(197,90,52,0.3)",
-          }}
-          aria-label="Commander un nouveau numéro"
-        >
-          <ShoppingCart className="w-5 h-5" />
-          <span className="text-[10px] font-bold">Nouveau</span>
-        </Link>
-
-        {/* Profil */}
-        <button
-          onClick={() => onSelectTab("profile")}
-          className="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 rounded-2xl transition-all active:scale-95"
-          style={
-            currentTab === "profile"
-              ? { background: BRAND.primarySoft, color: BRAND.primaryDark }
-              : { color: BRAND.inkMuted }
-          }
-          aria-label="Mon profil"
-        >
-          <User className="w-5 h-5" />
-          <span className="text-[10px] font-bold">Profil</span>
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/* ────────────────────────────────────────────────────────────────── */
 /* Tutoriel YouTube rétractable                                       */
 /* ────────────────────────────────────────────────────────────────── */
 
@@ -2149,6 +2076,12 @@ export default function Dashboard() {
 
   /* Persistance */
   const [tab, setTab] = useLocalStorage<DashTab>(TAB_KEY, "orders");
+  const setAppShellBackAction = useAppShellBackAction();
+
+  useEffect(() => {
+    setAppShellBackAction(tab !== "orders" ? () => () => setTab("orders") : null);
+    return () => setAppShellBackAction(null);
+  }, [tab, setTab, setAppShellBackAction]);
   const [orderFilter, setOrderFilter] = useLocalStorage<OrderFilter>(FILTER_KEY, "all");
   const [visibleCount, setVisibleCount] = useLocalStorage<number>(VISIBLE_KEY, 3);
   const [viewMode, setViewMode] = useLocalStorage<ViewMode>(VIEW_KEY, "list");
@@ -2199,7 +2132,7 @@ export default function Dashboard() {
 
   return (
     <div className="min-h-screen w-full overflow-x-hidden" style={{ background: BRAND.canvas }}>
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10 pb-32 sm:pb-10">
+      <div className="max-w-6xl mx-auto px-3.5 sm:px-6 py-4 sm:py-7 pb-7">
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-6 gap-4">
           <div className="flex items-center gap-4 min-w-0">
@@ -2212,20 +2145,7 @@ export default function Dashboard() {
                 {subline || "Gérez vos numéros, votre solde et vos commandes."}
               </p>
             </div>
-          </div>
-
-          {/* Retour aux commandes (mobile uniquement, quand on est sur un autre onglet) */}
-          {tab !== "orders" && (
-            <button
-              onClick={() => setTab("orders")}
-              className="sm:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 self-start"
-              style={{ background: BRAND.surface, border: `1px solid ${BRAND.border}`, color: BRAND.ink }}
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Mes commandes
-            </button>
-          )}
-        </div>
+          </div>        </div>
 
         {/* Notifications récentes : une lecture limitée, actualisée à intervalle modéré */}
         {(notificationData?.notifications?.length ?? 0) > 0 && (
@@ -2302,7 +2222,7 @@ export default function Dashboard() {
         </div>
 
         {/* Tabs desktop */}
-        <div className="hidden sm:flex items-center gap-2 mb-6">
+        <div className="flex w-fit max-w-full items-center gap-1.5 overflow-x-auto rounded-xl border border-[#ded8ce] bg-[#e8e5dd] p-1 mb-5">
           {tabs.map(t => {
             const isActive = tab === t.id;
             return (
@@ -2595,8 +2515,6 @@ export default function Dashboard() {
         </AnimatePresence>
       </div>
 
-      {/* Navigation mobile */}
-      <MobileNav currentTab={tab} onSelectTab={setTab} />
     </div>
   );
 }

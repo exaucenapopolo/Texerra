@@ -1,10 +1,16 @@
 import { Link, useLocation } from "wouter";
-import { ReactNode, useState } from "react";
+import { createContext, useContext, useState, type ReactNode, type Dispatch, type SetStateAction } from "react";
 import { useAuth } from "../lib/auth-context";
 import { useQuery } from "@tanstack/react-query";
-import { Wallet, LogOut, LayoutDashboard, Menu, X, Plus, ShoppingBag, HelpCircle } from "lucide-react";
+import { Wallet, LogOut, LayoutDashboard, Menu, X, Plus, ShoppingBag, HelpCircle, ArrowLeft, MessageCircle } from "lucide-react";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
+
+const AppShellBackActionContext = createContext<Dispatch<SetStateAction<(() => void) | null>>>(() => {});
+
+export function useAppShellBackAction() {
+  return useContext(AppShellBackActionContext);
+}
 
 interface UserProfile {
   balance: number;
@@ -44,11 +50,25 @@ function NativeAppShell({
   onSignOut: () => void;
   children: ReactNode;
 }) {
+  const [backAction, setBackAction] = useState<(() => void) | null>(null);
   const pageTitle =
     location === "/dashboard" ? "Vue d’ensemble" :
-    location === "/order" ? "Nouvelle commande" :
+    location === "/order" ? "Commander" :
     location === "/wallet" ? "Portefeuille" :
-    location === "/faq" ? "Aide & assistance" : "Votre espace";
+    location === "/faq" ? "Centre d’aide" : "Votre espace";
+  const showBackAction = location !== "/dashboard" || Boolean(backAction);
+
+  const handleHeaderBack = () => {
+    if (backAction) {
+      backAction();
+      return;
+    }
+    if (window.history.length > 1) {
+      window.history.back();
+      return;
+    }
+    window.location.assign(basePath + "/dashboard");
+  };
 
   const balanceLabel =
     typeof balance === "number" && Number.isFinite(balance)
@@ -56,10 +76,11 @@ function NativeAppShell({
       : "—";
 
   return (
-    <div className="app-shell min-h-[100dvh] lg:pl-[272px]">
-      <aside className="app-sidebar fixed inset-y-0 left-0 z-40 hidden w-[272px] flex-col border-r border-[#eee9e1] bg-white lg:flex">
-        <Link href="/dashboard" className="flex h-[88px] items-center px-7">
-          <img src={basePath + "/logo-full.png"} alt="Texerra SMS" className="h-12 w-auto object-contain object-left" />
+    <AppShellBackActionContext.Provider value={setBackAction}>
+    <div className="app-shell min-h-[100dvh] lg:pl-[260px]">
+      <aside className="app-sidebar fixed inset-y-0 left-0 z-40 hidden w-[260px] flex-col border-r border-[#e3ded4] bg-[#f7f5ef] lg:flex">
+        <Link href="/dashboard" className="flex h-[78px] items-center px-6">
+          <img src={basePath + "/logo-full.png"} alt="Texerra SMS" className="h-10 w-auto object-contain object-left" />
         </Link>
 
         <div className="px-6 pb-2 pt-5 text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#a39a8d]">
@@ -127,15 +148,23 @@ function NativeAppShell({
       </aside>
 
       <div className="min-h-[100dvh]">
-        <header className="app-topbar sticky top-0 z-30 h-[72px] border-b border-[#eee9e1] bg-white/90 backdrop-blur-xl">
-          <div className="flex h-full items-center gap-3 px-4 sm:px-6 lg:px-8">
+        <header className="app-topbar sticky top-0 z-30 h-[66px] border-b border-[#e3ded4] bg-[#f7f5ef]/94 backdrop-blur-xl">
+          <div className="flex h-full items-center gap-3 px-3.5 sm:px-6 lg:px-7">
+            {showBackAction && (
+              <button
+                type="button"
+                onClick={handleHeaderBack}
+                aria-label="Retour"
+                title="Retour"
+                className="app-topbar-back flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#e5ded3] bg-[#fbf9f4] text-[#625b52] transition-colors hover:border-[#d9c7b7] hover:bg-[#f4ece3] hover:text-[#a94f2d]"
+              >
+                <ArrowLeft className="h-[17px] w-[17px]" />
+              </button>
+            )}
             <div className="flex min-w-0 items-center gap-2.5 lg:hidden">
-              <img src={basePath + "/logo-icon.svg"} alt="" className="h-9 w-9 shrink-0" />
-              <div className="min-w-0">
-                <p className="truncate text-sm font-extrabold tracking-tight text-[#29231f]">
-                  Texerra <span className="font-semibold text-[#c55a34]">SMS</span>
-                </p>
-                <p className="truncate text-[10px] font-medium text-[#928b82]">{pageTitle}</p>
+              <div className="flex min-w-0 flex-col items-start gap-0.5">
+                <img src={basePath + "/logo-full.png"} alt="Texerra SMS" className="h-8 w-auto max-w-[128px] shrink-0 object-contain object-left" />
+                <p className="truncate text-[10px] font-medium text-[#81776d]">{pageTitle}</p>
               </div>
             </div>
 
@@ -172,7 +201,7 @@ function NativeAppShell({
           </div>
         </header>
 
-        <main className="app-main min-h-[calc(100dvh-72px)]">
+        <main className="app-main min-h-[calc(100dvh-66px)]">
           <div key={location} className="app-page-transition">
             {children}
           </div>
@@ -197,7 +226,19 @@ function NativeAppShell({
           );
         })}
       </nav>
+
+      <a
+        className="app-support-fab"
+        href="https://wa.me/12424542961?text=Bonjour%20Texerra%20SMS%2C%20j%27ai%20besoin%20d%27aide."
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="Contacter le support Texerra sur WhatsApp"
+      >
+        <MessageCircle className="h-[18px] w-[18px]" />
+        <span>Support</span>
+      </a>
     </div>
+    </AppShellBackActionContext.Provider>
   );
 }
 

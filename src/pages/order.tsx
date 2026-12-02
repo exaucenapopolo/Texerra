@@ -8,6 +8,7 @@ import {
   Mail, Heart, Settings, Users,
 } from "lucide-react";
 import { Link } from "wouter";
+import { useAppShellBackAction } from "../components/layout";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../lib/auth-context";
 import { svcIconUrl, svcPlaceholderColor } from "../lib/serviceIcons";
@@ -487,6 +488,21 @@ export default function Order() {
     setSelectedCountry(null);
   };
 
+  const setAppShellBackAction = useAppShellBackAction();
+  useEffect(() => {
+    const returnAction = () => {
+      if (step === 2) {
+        setDirection("back");
+        setStep(1);
+        setSelectedCountry(null);
+      } else {
+        window.location.assign("/dashboard");
+      }
+    };
+    setAppShellBackAction(() => returnAction);
+    return () => setAppShellBackAction(null);
+  }, [step, setAppShellBackAction]);
+
   const scrollToLetter = (letter: string) => {
     const el = countryListRef.current?.querySelector<HTMLElement>(`[data-letter="${letter}"]`);
     if (el && countryListRef.current) countryListRef.current.scrollTop = el.offsetTop - 8;
@@ -525,23 +541,7 @@ export default function Order() {
   // ─── Rendu ─────────────────────────────────────────────────────────────────
 
   return (
-    <div className="min-h-[80vh] max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-10">
-      {/* Header */}
-      <motion.div
-        className="mb-6 sm:mb-8"
-        initial={{ opacity: 0, y: -10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, ease: "easeOut" }}
-      >
-        <h1 className="text-2xl sm:text-3xl font-extrabold mb-1.5 text-foreground">
-          Commander un numéro
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          Recevez votre code SMS en quelques secondes
-        </p>
-      </motion.div>
-
-      {/* Barre de progression */}
+    <div className="min-h-[calc(100dvh-140px)] max-w-6xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6">
       <motion.div
         className="flex items-center gap-2 mb-6 sm:mb-8 overflow-x-auto pb-1"
         initial={{ opacity: 0, y: 10 }}
@@ -761,14 +761,6 @@ export default function Order() {
             <div className="bg-white border border-border rounded-2xl shadow-sm overflow-hidden">
               {/* En-tête service */}
               <div className="flex items-center gap-3 px-4 sm:px-5 py-3 border-b border-border bg-secondary/40">
-                <motion.button
-                  whileHover={{ scale: 1.1 }}
-                  whileTap={{ scale: 0.9 }}
-                  onClick={goBackToServices}
-                  className="p-1.5 rounded-lg hover:bg-border transition-colors text-muted-foreground hover:text-foreground"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                </motion.button>
                 <div className="w-7 h-7 flex items-center justify-center shrink-0">
                   <ServiceIcon service={selectedService} size="sm" />
                 </div>
