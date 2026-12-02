@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { FieldValue } from "firebase-admin/firestore";
+import { FieldPath, FieldValue } from "firebase-admin/firestore";
 import { firestoreDb } from "../lib/firebase-admin.js";
 import { checkOrder, cancelOrder, finishOrder, GRIZZLY_COUNTRIES } from "../lib/grizzlysms.js";
 import { getCachedPrices, computeSellingPrice, grizzlyIdFromIso } from "../lib/priceCache.js";
@@ -33,14 +33,8 @@ router.post("/scheduled/order-poll", async (req: Request, res: Response) => {
     if (!userId || !Number.isFinite(externalOrderId) || externalOrderId <= 0 || order.smsCode) continue;
 
     try {
-      // Respecte la date d'expiration déjà définie par le parcours de commande.
-      if (order.expiresAt && new Date(order.expiresAt).getTime() <= Date.now()) {
-        cancelOrder(externalOrderId).catch(() => {});
-        const refunded = await atomicRefundOrder(orderId, userId, Number(order.priceNum ?? order.price ?? 0), "expired");
-        if (refunded) expired++;
-        continue;
-      }
-
+      // Vérifie d'abord le fournisseur : un SMS reçu à proximité de l'expiration
+      // doit être traité avant tout remboursement.
       const result = await checkOrder(externalOrderId);
       checked++;
 
@@ -133,7 +127,11 @@ router.post("/scheduled/order-poll", async (req: Request, res: Response) => {
         } catch (commissionErr) {
           console.error("[notifications] Affiliate commission error:", commissionErr);
         }
-      } else if (result.status === "cancelled") {
+      } else if (
+        result.status === "cancelled" ||
+        (order.expiresAt && new Date(order.expiresAt).getTime() <= Date.now())
+      ) {
+        cancelOrder(externalOrderId).catch(() => {});
         const refunded = await atomicRefundOrder(orderId, userId, Number(order.priceNum ?? order.price ?? 0), "expired");
         if (refunded) expired++;
       }
@@ -199,11 +197,39 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
     console.error("[notifications] Could not fetch current provider prices:", error);
     return null;
   });
-  const [users, prices] = await Promise.all([
-    firestoreDb.collection("users").where("notificationPreferences.pushEnabled", "==", true).limit(150).get(),
-    pricePromise,
-  ]);
+  // Parcours paginé et équitable : un gros compte ne laisse pas toujours
+  // les mêmes 150 premiers utilisateurs recevoir les rappels.
+  const usersRef = firestoreDb.collection("users");
+  const retentionStateRef = firestoreDb.collection("notification_jobs").doc("daily-retention");
+  const retentionState = await retentionStateRef.get();
+  const cursorId = String(retentionState.data()?.lastUserId ?? "");
+  let usersQuery = usersRef
+    .where("notificationPreferences.pushEnabled", "==", true)
+    .orderBy(FieldPath.documentId())
+    .limit(150);
 
+  if (cursorId) {
+    const cursorDoc = await usersRef.doc(cursorId).get();
+    if (cursorDoc.exists) usersQuery = usersQuery.startAfter(cursorDoc);
+  }
+
+  let users = await usersQuery.get();
+  if (users.empty && cursorId) {
+    usersQuery = usersRef
+      .where("notificationPreferences.pushEnabled", "==", true)
+      .orderBy(FieldPath.documentId())
+      .limit(150);
+    users = await usersQuery.get();
+  }
+
+  if (users.docs.length) {
+    await retentionStateRef.set({
+      lastUserId: users.docs[users.docs.length - 1].id,
+      lastRunAt: new Date().toISOString(),
+    }, { merge: true });
+  }
+
+  const prices = await pricePromise;
   let sentCount = 0;
   let skippedCount = 0;
   for (const userDoc of users.docs) {
