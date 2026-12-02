@@ -337,7 +337,7 @@ export interface Order {
   createdAt: string;
 }
 
-export export interface UserProfile {
+export interface UserProfile {
   id: string;
   email: string;
   name?: string | null;
