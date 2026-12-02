@@ -45,6 +45,84 @@ export async function listenForForegroundPush(): Promise<() => void> {
   }
 }
 
+const PUSH_SERVICE_WORKER_ACTIVATION_TIMEOUT_MS = 20000;
+
+/**
+ * Firebase PushManager.subscribe() exige un Service Worker déjà actif.
+ * navigator.serviceWorker.register() peut toutefois se résoudre pendant
+ * que le worker est encore en cours d'installation.
+ */
+function waitForActivePushServiceWorker(
+  registration: ServiceWorkerRegistration
+): Promise<ServiceWorkerRegistration> {
+  if (registration.active?.state === "activated") {
+    return Promise.resolve(registration);
+  }
+
+  return new Promise((resolve, reject) => {
+    const observedWorkers = new Set<ServiceWorker>();
+    let timeoutId = 0;
+
+    const cleanup = () => {
+      window.clearTimeout(timeoutId);
+      registration.removeEventListener("updatefound", checkActivation);
+      observedWorkers.forEach((worker) => {
+        worker.removeEventListener("statechange", checkActivation);
+      });
+    };
+
+    const fail = (message: string) => {
+      cleanup();
+      reject(new Error(message));
+    };
+
+    const checkActivation = () => {
+      if (registration.active?.state === "activated") {
+        cleanup();
+        resolve(registration);
+        return;
+      }
+
+      const workers = [
+        registration.installing,
+        registration.waiting,
+        registration.active,
+      ];
+
+      for (const worker of workers) {
+        if (!worker) continue;
+
+        if (worker.state === "redundant" && !registration.active) {
+          fail("Le Service Worker des notifications n’a pas pu démarrer. Actualisez Texerra puis réessayez.");
+          return;
+        }
+
+        if (!observedWorkers.has(worker)) {
+          observedWorkers.add(worker);
+          worker.addEventListener("statechange", checkActivation);
+        }
+      }
+    };
+
+    registration.addEventListener("updatefound", checkActivation);
+    timeoutId = window.setTimeout(() => {
+      fail("Le Service Worker des notifications met trop de temps à démarrer. Actualisez Texerra puis réessayez.");
+    }, PUSH_SERVICE_WORKER_ACTIVATION_TIMEOUT_MS);
+    checkActivation();
+  });
+}
+
+async function getPushServiceWorkerRegistration(): Promise<ServiceWorkerRegistration> {
+  const base = import.meta.env.BASE_URL || "/";
+  const workerUrl = base + "push/firebase-messaging-sw.js?apiKey=" +
+    encodeURIComponent(String(firebaseConfig.apiKey ?? ""));
+  const registration = await navigator.serviceWorker.register(workerUrl, {
+    scope: base + "push/",
+  });
+
+  return waitForActivePushServiceWorker(registration);
+}
+
 /** À appeler depuis un clic utilisateur : le navigateur exige un geste explicite pour demander la permission. */
 export async function requestTexerraPush(): Promise<void> {
   const user = auth.currentUser;
@@ -61,12 +139,7 @@ export async function requestTexerraPush(): Promise<void> {
     : await Notification.requestPermission();
   if (permission !== "granted") throw new Error("Vous n’avez pas autorisé les notifications.");
 
-  const base = import.meta.env.BASE_URL || "/";
-  const workerUrl = base + "push/firebase-messaging-sw.js?apiKey=" +
-    encodeURIComponent(String(firebaseConfig.apiKey ?? ""));
-  const registration = await navigator.serviceWorker.register(workerUrl, {
-    scope: base + "push/",
-  });
+  const registration = await getPushServiceWorkerRegistration();
   const token = await getToken(messaging, { vapidKey, serviceWorkerRegistration: registration });
   if (!token) throw new Error("Firebase n’a pas pu enregistrer cet appareil pour les notifications.");
 
@@ -102,9 +175,7 @@ export async function syncExistingTexerraPush(): Promise<void> {
   ) return;
 
   const messaging = await getSupportedMessaging();
-  const base = import.meta.env.BASE_URL || "/";
-  const workerUrl = base + "push/firebase-messaging-sw.js?apiKey=" + encodeURIComponent(String(firebaseConfig.apiKey ?? ""));
-  const registration = await navigator.serviceWorker.register(workerUrl, { scope: base + "push/" });
+  const registration = await getPushServiceWorkerRegistration();
   const token = await getToken(messaging, { vapidKey, serviceWorkerRegistration: registration });
   if (!token) return;
   const idToken = await auth.currentUser.getIdToken();
