@@ -53,6 +53,7 @@ function NativeAppShell({
   const [backAction, setBackAction] = useState<(() => void) | null>(null);
   const pageTitle =
     location === "/dashboard" ? "Vue d’ensemble" :
+    location === "/partners" ? "Devenir partenaire" :
     location === "/order" ? "Commander" :
     location === "/wallet" ? "Portefeuille" :
     location === "/faq" ? "Centre d’aide" : "Votre espace";
