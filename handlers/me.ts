@@ -105,11 +105,11 @@ router.get("/", requireAuth, async (req, res) => {
 
       // Nouvel utilisateur — envoyer l'e-mail de bienvenue (non-bloquant)
       if (email) {
-        sendWelcomeEmail(email, name).then(async (sent) => {
-          if (!sent) return;
+        try {
+          const sent = await sendWelcomeEmail(email, name);
           await recordUserCommunication(userId, {
             channel: "email",
-            status: "sent",
+            status: sent ? "sent" : "failed",
             eventKey: "welcome-email",
             templateId: "welcome",
             subject: "Bienvenue sur Texerra SMS",
@@ -117,7 +117,9 @@ router.get("/", requireAuth, async (req, res) => {
             recipient: email,
             recipientName: name,
           }).catch((historyError) => console.error("[me] Welcome email history error:", historyError));
-        }).catch((emailError) => console.error("[me] Welcome email failed:", emailError));
+        } catch (emailError) {
+          console.error("[me] Welcome email failed:", emailError);
+        }
       }
     } catch (err) {
       const logger = (req as any).log || console;
@@ -262,22 +264,20 @@ router.post("/partner-application", requireAuth, async (req, res) => {
       email: accountEmail,
       submittedAt,
       });
-      if (emailResult.applicantEmailSent) {
-        await recordUserCommunication(userId, {
-          channel: "email",
-          status: "sent",
-          eventKey: "partner-application-" + submittedAt,
-          templateId: "partner_application_received",
-          subject: "Nous avons bien reçu votre candidature — Texerra SMS",
-          message: "Votre candidature pour rejoindre l'équipe commerciale de Texerra a bien été reçue et transmise à notre équipe.",
-          recipient: accountEmail,
-          recipientName: firstName + " " + lastName,
-          providerMessageId: emailResult.applicantMessageId,
-        }).catch((historyError) => console.error("[me/partner-application] history error:", historyError));
-      }
     } catch (emailError) {
       console.error("[me/partner-application] notification email failed:", emailError);
     }
+    await recordUserCommunication(userId, {
+      channel: "email",
+      status: emailResult.applicantEmailSent ? "sent" : "failed",
+      eventKey: "partner-application-" + submittedAt,
+      templateId: "partner_application_received",
+      subject: "Nous avons bien reçu votre candidature — Texerra SMS",
+      message: "Votre candidature pour rejoindre l'équipe commerciale de Texerra a bien été reçue et transmise à notre équipe.",
+      recipient: accountEmail,
+      recipientName: firstName + " " + lastName,
+      providerMessageId: emailResult.applicantMessageId,
+    }).catch((historyError) => console.error("[me/partner-application] history error:", historyError));
     res.status(201).json({ ok: true, confirmationEmailSent: emailResult.applicantEmailSent });
   } catch (err) {
     console.error("[me/partner-application] error:", err);

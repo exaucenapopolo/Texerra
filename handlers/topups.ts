@@ -431,7 +431,7 @@ router.post("/webhook", async (req, res) => {
       if (userDoc.exists) {
         const u = userDoc.data() as any;
         if (u?.email) {
-          sendTopupEmailWithHistory(topup, u, "credited").catch((error) => console.error("[topups] Email send failed:", error));
+          await sendTopupEmailWithHistory(topup, u, "credited");
         }
       }
     }
@@ -494,7 +494,7 @@ router.post("/webhook/nelsiuspay", async (req, res) => {
         if (userDoc.exists) {
           const u = userDoc.data() as any;
           if (u?.email) {
-            sendTopupEmailWithHistory(topup, u, "credited").catch((error) => console.error("[topups] Email send failed:", error));
+            await sendTopupEmailWithHistory(topup, u, "credited");
           }
         }
       }
@@ -512,7 +512,7 @@ router.post("/webhook/nelsiuspay", async (req, res) => {
         if (userDoc.exists) {
           const u = userDoc.data() as any;
           if (u?.email) {
-            sendTopupEmailWithHistory(topup, u, "failed").catch((error) => console.error("[topups] Email send failed:", error));
+            await sendTopupEmailWithHistory(topup, u, "failed");
           }
         }
       }
@@ -618,7 +618,7 @@ router.get("/return", async (req, res) => {
           if (userDoc.exists) {
             const u = userDoc.data() as any;
             if (u?.email) {
-              sendTopupEmailWithHistory(topup, u, "credited").catch((error) => console.error("[topups] Email send failed:", error));
+              await sendTopupEmailWithHistory(topup, u, "credited");
             }
           }
         }
@@ -642,7 +642,7 @@ router.get("/return", async (req, res) => {
         if (userDoc.exists) {
           const u = userDoc.data() as any;
           if (u?.email) {
-            sendTopupEmailWithHistory(topup, u, "failed").catch((error) => console.error("[topups] Email send failed:", error));
+            await sendTopupEmailWithHistory(topup, u, "failed");
           }
         }
         return;
@@ -680,7 +680,7 @@ router.get("/return", async (req, res) => {
         if (userDoc.exists) {
           const u = userDoc.data() as any;
           if (u?.email) {
-            sendTopupEmailWithHistory(topup, u, "credited").catch((error) => console.error("[topups] Email send failed:", error));
+            await sendTopupEmailWithHistory(topup, u, "credited");
           }
         }
       }
@@ -704,7 +704,7 @@ router.get("/return", async (req, res) => {
       if (userDoc.exists) {
         const u = userDoc.data() as any;
         if (u?.email) {
-          sendTopupEmailWithHistory(topup, u, "failed").catch((error) => console.error("[topups] Email send failed:", error));
+          await sendTopupEmailWithHistory(topup, u, "failed");
         }
       }
       return;

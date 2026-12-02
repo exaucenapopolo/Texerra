@@ -550,9 +550,9 @@ router.post("/:id/cancel", requireAuth, async (req, res) => {
     const userDoc = await firestoreDb.collection("users").doc(userId).get();
     const u = userDoc.data();
     if (u?.email) {
-      sendCancellationEmailWithHistory(
+      await sendCancellationEmailWithHistory(
         userId, u, order, orderId, order.price ? parseFloat(order.price) : null
-      ).catch((error) => console.error("[orders] Cancellation email error:", error));
+      );
     }
     return;
   }
@@ -569,9 +569,9 @@ router.post("/:id/cancel", requireAuth, async (req, res) => {
   const userDoc2 = await firestoreDb.collection("users").doc(userId).get();
   const u2 = userDoc2.data();
   if (u2?.email) {
-    sendCancellationEmailWithHistory(
+    await sendCancellationEmailWithHistory(
       userId, u2, order, orderId, null
-    ).catch((error) => console.error("[orders] Cancellation email error:", error));
+    );
   }
 });
 
