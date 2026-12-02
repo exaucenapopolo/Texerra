@@ -1,8 +1,10 @@
 import { initializeApp, cert, getApps } from "firebase-admin/app";
 import { getAuth, type Auth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
+import { getMessaging, type Messaging } from "firebase-admin/messaging";
 
 let _auth: Auth | null = null;
+let _messaging: Messaging | null = null;
 
 /**
  * Initialise Firebase Admin si ce n'est pas déjà fait en utilisant le JSON du compte de service.
@@ -29,3 +31,10 @@ ensureInitialized();
 // Export de l'instance Firestore attendue par tes routes API (orders.ts, me.ts)
 export const firestoreDb = getFirestore();
   
+
+export function getAdminMessaging(): Messaging {
+  if (_messaging) return _messaging;
+  ensureInitialized();
+  _messaging = getMessaging();
+  return _messaging;
+}

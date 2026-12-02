@@ -3,6 +3,7 @@ import { firestoreDb, getAdminAuth } from "../lib/firebase-admin.js";
 import { requireAdmin } from "../lib/requireAuth.js";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { sendAdminContactEmail } from "../lib/mailer.js";
+import { sendUserPush } from "../lib/push-notifications.js";
 
 const router = Router();
 
@@ -1293,6 +1294,57 @@ router.post("/contact/email", requireAdmin, async (req: Request, res: Response) 
   }
 });
 
+/* Envoi d’une notification push personnalisée depuis la fiche utilisateur. */
+router.post("/contact/push", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const userId = String(req.body?.userId ?? "");
+    const title = String(req.body?.title ?? "").trim().slice(0, 120);
+    const message = String(req.body?.message ?? "").trim().slice(0, 500);
+    const templateId = String(req.body?.templateId ?? "custom").slice(0, 80);
+    if (!userId || !title || !message) {
+      res.status(400).json({ error: "Utilisateur, titre et message obligatoires." });
+      return;
+    }
+    const userRef = firestoreDb.collection("users").doc(userId);
+    const userSnap = await userRef.get();
+    if (!userSnap.exists) {
+      res.status(404).json({ error: "Utilisateur introuvable." });
+      return;
+    }
+    const user = userSnap.data()!;
+    const sent = await sendUserPush(userId, {
+      title,
+      body: message,
+      url: "/dashboard",
+      type: "admin_message",
+      tag: "admin-" + Date.now(),
+    });
+    if (!sent.successCount) {
+      res.status(409).json({ error: "Aucun appareil autorisé n’est actuellement disponible pour cet utilisateur." });
+      return;
+    }
+    const now = new Date().toISOString();
+    const notificationRef = userRef.collection("notifications").doc();
+    const historyRef = userRef.collection("contactHistory").doc();
+    const log = {
+      channel: "push", status: "sent", templateId, subject: title, message,
+      recipient: user.email ?? "", recipientName: String(user.name ?? ""),
+      pushSuccessCount: sent.successCount, createdAt: now,
+    };
+    const batch = firestoreDb.batch();
+    batch.set(notificationRef, {
+      id: notificationRef.id, type: "admin_message", title, message, read: false, createdAt: now,
+    });
+    batch.set(historyRef, log);
+    batch.set(firestoreDb.collection("admin_contact_logs").doc(historyRef.id), { ...log, userId });
+    await batch.commit();
+    res.json({ ok: true, successCount: sent.successCount, message: "Notification envoyée." });
+  } catch (err) {
+    console.error("Admin push send error:", err);
+    res.status(502).json({ error: err instanceof Error ? err.message : "Échec de l’envoi de la notification." });
+  }
+});
+
 /* Journalise une prise de contact WhatsApp (ou une tentative manuelle). */
 router.post("/contact/log", requireAdmin, async (req: Request, res: Response) => {
   try {
@@ -1300,11 +1352,11 @@ router.post("/contact/log", requireAdmin, async (req: Request, res: Response) =>
     const channel = String(req.body?.channel ?? "");
     const templateId = String(req.body?.templateId ?? "custom").slice(0, 80);
     const subject = String(req.body?.subject ?? "").slice(0, 180);
-    if (!userId || !["whatsapp", "email", "call"].includes(channel)) { res.status(400).json({ error: "Paramètres de contact invalides." }); return; }
+    if (!userId || !["whatsapp", "email", "push", "call"].includes(channel)) { res.status(400).json({ error: "Paramètres de contact invalides." }); return; }
     const userRef = firestoreDb.collection("users").doc(userId);
     const userSnap = await userRef.get();
     if (!userSnap.exists) { res.status(404).json({ error: "Utilisateur introuvable." }); return; }
-    const log = { channel, status: channel === "whatsapp" ? "opened" : "initiated", templateId, subject, recipient: userSnap.data()?.email ?? "", createdAt: new Date().toISOString() };
+    const log = { channel, status: channel === "whatsapp" ? "opened" : channel === "push" ? "sent" : "initiated", templateId, subject, recipient: userSnap.data()?.email ?? "", createdAt: new Date().toISOString() };
     const historyRef = userRef.collection("contactHistory").doc();
     const batch = firestoreDb.batch();
     batch.set(historyRef, log);
