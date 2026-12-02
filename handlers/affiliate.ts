@@ -19,6 +19,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { firestoreDb, getAdminAuth } from "../lib/firebase-admin.js";
 import { requireAuth } from "../lib/requireAuth.js";
 import { sendAdminContactEmail, sendPartnerApprovalEmail } from "../lib/mailer.js";
+import { recordUserCommunication } from "../lib/user-communication-history.js";
 
 import {
   checkRateLimit,
@@ -694,13 +695,39 @@ router.patch("/admin/partner-applications/:id", requireAffiliateAdmin, async (re
     await applicationRef.set({ status: "approved", commercialId: commercial.id, approvedAt, updatedAt: approvedAt, contractStatus: "awaiting_signature", approvalEmailStatus: "pending" }, { merge: true });
     await auditLog({ actorId: adminId, actorRole: "admin", action: "approve_partner_application", entityType: "partner_applications", entityId: applicationId, metadataSafe: { email, commercialId: commercial.id, commissionRate: commercial.commissionRate } });
     let emailSent = false, emailError: string | null = null;
+    let approvalEmailMessageId: string | undefined;
+    const approvalEmailAttemptAt = new Date().toISOString();
     try {
-      await sendPartnerApprovalEmail({ to: email, name, affiliateCode: String(commercial.affiliateCode ?? ""), affiliateLink: "https://www.texerra.site/?ref=" + encodeURIComponent(String(commercial.affiliateCode ?? "")), commissionRate: Number(commercial.commissionRate ?? 50) });
+      const delivery = await sendPartnerApprovalEmail({
+        to: email,
+        name,
+        affiliateCode: String(commercial.affiliateCode ?? ""),
+        affiliateLink: "https://www.texerra.site/?ref=" + encodeURIComponent(String(commercial.affiliateCode ?? "")),
+        commissionRate: Number(commercial.commissionRate ?? 50),
+      });
       emailSent = true;
-      await applicationRef.set({ approvalEmailStatus: "sent", approvalEmailSentAt: new Date().toISOString() }, { merge: true });
+      approvalEmailMessageId = delivery.id;
+      await applicationRef.set({ approvalEmailStatus: "sent", approvalEmailSentAt: approvalEmailAttemptAt }, { merge: true });
     } catch (err) {
       emailError = err instanceof Error ? err.message : "Envoi du courriel impossible.";
       await applicationRef.set({ approvalEmailStatus: "failed", approvalEmailError: emailError }, { merge: true });
+    }
+    const applicantUserId = String(commercial.firebaseUid ?? applicantUid).trim();
+    if (applicantUserId) {
+      await recordUserCommunication(applicantUserId, {
+        channel: "email",
+        status: emailSent ? "sent" : "failed",
+        source: "manual",
+        eventKey: "partner-approval-" + applicationId + "-" + approvalEmailAttemptAt,
+        templateId: "partner_approval",
+        subject: "Votre candidature est approuvée — Bienvenue chez Texerra SMS",
+        message: "Votre candidature commerciale a été approuvée. Cet e-mail contient votre code et lien de parrainage, l’accès à votre espace commercial et les étapes nécessaires pour finaliser la signature du contrat.",
+        recipient: email,
+        recipientName: name,
+        providerMessageId: approvalEmailMessageId,
+      }).catch((historyError) => console.error("[affiliate/admin/partner-applications] approval email history error:", historyError));
+    } else {
+      console.warn("[affiliate/admin/partner-applications] No Firebase UID available for communication history:", applicationId);
     }
     res.status(200).json({ ok: true, status: "approved", commercial, emailSent, emailError });
   } catch (err) {
@@ -720,8 +747,52 @@ router.post("/admin/partner-applications/:id/resend", requireAffiliateAdmin, asy
     const commercialSnap = await firestoreDb.collection("commercials").doc(String(app.commercialId)).get();
     if (!commercialSnap.exists) { res.status(404).json({ error: "Fiche commerciale introuvable." }); return; }
     const commercial = commercialSnap.data()!;
-    await sendPartnerApprovalEmail({ to: String(app.email), name: String(app.name), affiliateCode: String(commercial.affiliateCode), affiliateLink: "https://www.texerra.site/?ref=" + encodeURIComponent(String(commercial.affiliateCode)), commissionRate: Number(commercial.commissionRate ?? 50) });
-    await ref.set({ approvalEmailStatus: "sent", approvalEmailSentAt: new Date().toISOString(), approvalEmailError: null }, { merge: true });
+    const resentAt = new Date().toISOString();
+    let resendMessageId: string | undefined;
+    let resendSent = false;
+    try {
+      const delivery = await sendPartnerApprovalEmail({
+        to: String(app.email),
+        name: String(app.name),
+        affiliateCode: String(commercial.affiliateCode),
+        affiliateLink: "https://www.texerra.site/?ref=" + encodeURIComponent(String(commercial.affiliateCode)),
+        commissionRate: Number(commercial.commissionRate ?? 50),
+      });
+      resendSent = true;
+      resendMessageId = delivery.id;
+      await ref.set({ approvalEmailStatus: "sent", approvalEmailSentAt: resentAt, approvalEmailError: null }, { merge: true });
+    } catch (emailError) {
+      const userId = String(commercial.firebaseUid ?? app.applicantUid ?? "").trim();
+      if (userId) {
+        await recordUserCommunication(userId, {
+          channel: "email",
+          status: "failed",
+          source: "manual",
+          eventKey: "partner-approval-resend-" + id + "-" + resentAt,
+          templateId: "partner_approval",
+          subject: "Votre candidature est approuvée — Bienvenue chez Texerra SMS",
+          message: "Nouvelle tentative d’envoi de l’e-mail contenant votre approbation commerciale, votre lien de parrainage et les étapes de signature du contrat.",
+          recipient: String(app.email),
+          recipientName: String(app.name),
+        }).catch((historyError) => console.error("[affiliate/admin/partner-applications resend] history error:", historyError));
+      }
+      throw emailError;
+    }
+    const userId = String(commercial.firebaseUid ?? app.applicantUid ?? "").trim();
+    if (userId) {
+      await recordUserCommunication(userId, {
+        channel: "email",
+        status: resendSent ? "sent" : "failed",
+        source: "manual",
+        eventKey: "partner-approval-resend-" + id + "-" + resentAt,
+        templateId: "partner_approval",
+        subject: "Votre candidature est approuvée — Bienvenue chez Texerra SMS",
+        message: "Nouvel envoi de votre approbation commerciale, avec votre lien de parrainage, l’accès à votre espace commercial et les étapes de signature du contrat.",
+        recipient: String(app.email),
+        recipientName: String(app.name),
+        providerMessageId: resendMessageId,
+      }).catch((historyError) => console.error("[affiliate/admin/partner-applications resend] history error:", historyError));
+    }
     res.status(200).json({ ok: true, emailSent: true });
   } catch (err) {
     console.error("[affiliate/admin/partner-applications resend] error:", err);

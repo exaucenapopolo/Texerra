@@ -22,6 +22,7 @@
 import { firestoreDb } from "./firebase-admin.js";
 import { getAttribution } from "./affiliate-attribution.js";
 import { sendCommissionEarnedEmail } from "./mailer.js";
+import { recordUserCommunication } from "./user-communication-history.js";
 
 export interface Commission {
   id: string;
@@ -190,17 +191,52 @@ export async function createCommissionForOrder(
   // L'e-mail est envoyé uniquement par l'appel qui a réellement créé la commission.
   // Une commande retraitée ne déclenche donc pas de félicitations en double.
   if (result.success && result.commission && commercialData?.email) {
-    sendCommissionEarnedEmail({
-      to: String(commercialData.email),
-      name: String(commercialData.name ?? ""),
-      orderId,
-      orderAmount,
-      orderMargin: marginUsed,
-      commissionRate: rate,
-      commissionAmount,
-    }).catch((err) => {
-      console.warn("[commission] Email de félicitations non envoyé :", err);
-    });
+    const commercialUserId = String(commercialData.firebaseUid ?? "").trim();
+    try {
+      const sent = await sendCommissionEarnedEmail({
+        to: String(commercialData.email),
+        name: String(commercialData.name ?? ""),
+        orderId,
+        orderAmount,
+        orderMargin: marginUsed,
+        commissionRate: rate,
+        commissionAmount,
+      });
+
+      if (commercialUserId) {
+        const firstName = String(commercialData.name ?? "").trim().split(/\\s+/)[0] || "Bonjour";
+        await recordUserCommunication(commercialUserId, {
+          channel: "email",
+          status: sent ? "sent" : "failed",
+          source: "automatic",
+          eventKey: "commission-earned-email-" + orderId,
+          templateId: "commission_earned",
+          subject: "Bravo " + firstName + " ! Une nouvelle commission vient d'être générée",
+          message: "La commande " + orderId + " a généré une commission de " + commissionAmount.toFixed(2) + " € (" + rate + " % de la marge éligible). Consultez votre espace commercial pour le détail.",
+          recipient: String(commercialData.email),
+          recipientName: String(commercialData.name ?? ""),
+          orderId,
+        }).catch((historyError) => console.warn("[commission] Email history error:", historyError));
+      } else {
+        console.warn("[commission] No Firebase UID available for commission email history:", commercialId);
+      }
+    } catch (emailError) {
+      console.warn("[commission] Email de félicitations non envoyé :", emailError);
+      if (commercialUserId) {
+        await recordUserCommunication(commercialUserId, {
+          channel: "email",
+          status: "failed",
+          source: "automatic",
+          eventKey: "commission-earned-email-" + orderId,
+          templateId: "commission_earned",
+          subject: "Une nouvelle commission vient d'être générée — Texerra SMS",
+          message: "Une nouvelle commande attribuée a généré une commission. L’envoi de l’e-mail de notification a échoué.",
+          recipient: String(commercialData.email),
+          recipientName: String(commercialData.name ?? ""),
+          orderId,
+        }).catch((historyError) => console.warn("[commission] Email failure history error:", historyError));
+      }
+    }
   }
 
   return result;

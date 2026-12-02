@@ -7,6 +7,7 @@ export type UserCommunicationStatus = "sent" | "failed" | "read" | "unread" | "o
 export interface UserCommunicationEntry {
   channel: UserCommunicationChannel;
   status: UserCommunicationStatus;
+  source?: "automatic" | "manual";
   subject: string;
   message?: string;
   recipient?: string;
@@ -46,7 +47,7 @@ export async function recordUserCommunication(
   const record = {
     channel: entry.channel,
     status: entry.status,
-    source: "automatic",
+    source: entry.source ?? "automatic",
     templateId: String(entry.templateId ?? "automatic").slice(0, 80),
     subject: String(entry.subject ?? "").slice(0, 180),
     message: String(entry.message ?? "").slice(0, 12000),
