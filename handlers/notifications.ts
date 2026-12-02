@@ -222,13 +222,6 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
     users = await usersQuery.get();
   }
 
-  if (users.docs.length) {
-    await retentionStateRef.set({
-      lastUserId: users.docs[users.docs.length - 1].id,
-      lastRunAt: new Date().toISOString(),
-    }, { merge: true });
-  }
-
   const prices = await pricePromise;
   let sentCount = 0;
   let skippedCount = 0;
@@ -299,6 +292,13 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
     }
   }
 
+  if (users.docs.length) {
+    // Avance seulement après avoir traité tout le lot : un timeout ne saute pas les utilisateurs non examinés.
+    await retentionStateRef.set({
+      lastUserId: users.docs[users.docs.length - 1].id,
+      lastRunAt: new Date().toISOString(),
+    }, { merge: true });
+  }
   res.json({ ok: true, candidates: users.size, sent: sentCount, skipped: skippedCount, pricesAvailable: Boolean(prices) });
 });
 

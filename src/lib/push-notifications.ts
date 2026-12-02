@@ -89,6 +89,39 @@ export async function requestTexerraPush(): Promise<void> {
   await listenForForegroundPush();
 }
 
+
+/** Réenregistre silencieusement un appareil dont la permission est déjà accordée. */
+export async function syncExistingTexerraPush(): Promise<void> {
+  if (
+    typeof window === "undefined" ||
+    !auth.currentUser ||
+    !("Notification" in window) ||
+    Notification.permission !== "granted" ||
+    !("serviceWorker" in navigator) ||
+    !isWebPushConfigured()
+  ) return;
+
+  const messaging = await getSupportedMessaging();
+  const base = import.meta.env.BASE_URL || "/";
+  const workerUrl = base + "push/firebase-messaging-sw.js?apiKey=" + encodeURIComponent(String(firebaseConfig.apiKey ?? ""));
+  const registration = await navigator.serviceWorker.register(workerUrl, { scope: base + "push/" });
+  const token = await getToken(messaging, { vapidKey, serviceWorkerRegistration: registration });
+  if (!token) return;
+  const idToken = await auth.currentUser.getIdToken();
+  const response = await fetch("/api/me/push-token", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + idToken },
+    body: JSON.stringify({
+      token,
+      platform: /android/i.test(navigator.userAgent) ? "android-web" : /iphone|ipad|ipod/i.test(navigator.userAgent) ? "ios-web" : "web",
+    }),
+  });
+  if (!response.ok) {
+    const result = await response.json().catch(() => ({}));
+    throw new Error(result.error || "Impossible de synchroniser cet appareil pour les notifications.");
+  }
+  await listenForForegroundPush();
+}
 export async function disableTexerraPush(): Promise<void> {
   const user = auth.currentUser;
   if (!user) throw new Error("Connectez-vous à votre compte.");

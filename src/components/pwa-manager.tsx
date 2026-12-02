@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Download, RefreshCw, Smartphone, X, BellRing } from "lucide-react";
 import { useAuth } from "../lib/auth-context";
-import { isWebPushConfigured, listenForForegroundPush, requestTexerraPush } from "../lib/push-notifications";
+import { isWebPushConfigured, listenForForegroundPush, requestTexerraPush, syncExistingTexerraPush } from "../lib/push-notifications";
 
 type InstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -182,11 +182,11 @@ export default function PwaManager() {
       try {
         stopForeground = await listenForForegroundPush();
         if (cancelled || !("Notification" in window) || Notification.permission === "denied") return;
-        const token = await user.getIdToken();
-        const response = await fetch("/api/me", { headers: { Authorization: "Bearer " + token } });
-        if (!response.ok) return;
-        const profile = await response.json();
-        if (!cancelled && profile.notificationPreferences?.pushEnabled !== true && !wasPushDismissed()) setShowPushPrompt(true);
+        if (Notification.permission === "granted") {
+          await syncExistingTexerraPush().catch((error) => console.warn("[PWA] Push device sync skipped:", error));
+          return;
+        }
+        if (!cancelled && !wasPushDismissed()) setShowPushPrompt(true);
       } catch {
         // The user can still manage push settings in the profile screen.
       }
