@@ -853,10 +853,13 @@ function AppRoutes() {
       } catch {}
     };
     let saveFrame = 0;
+    let lastSavedAt = 0;
     const scheduleSave = () => {
       if (saveFrame) return;
       saveFrame = window.requestAnimationFrame(() => {
         saveFrame = 0;
+        if (Date.now() - lastSavedAt < 250) return;
+        lastSavedAt = Date.now();
         save();
       });
     };
