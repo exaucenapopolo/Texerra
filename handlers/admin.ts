@@ -2150,7 +2150,7 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
         hasEverUsedApi: key.everUsed,
         currentKeyUsed,
         currentKeyLastUsedAt: key.latestKeyLastUsedAt,
-        lastApiRequestAt: key.latestKeyLastUsedAt ?? key.lastApiRequestAt,
+        lastApiRequestAt: key.latestKeyLastUsedAt,
         apiOrderCount: apiOrders.total,
         successfulApiOrders: apiOrders.completed,
         activeApiOrders: apiOrders.active,
