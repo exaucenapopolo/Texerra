@@ -2024,4 +2024,271 @@ router.post("/migrate", requireAdmin, async (_req: Request, res: Response) => {
   }
 });
 
+
+/* ────────────────────────────────────────────────────────────────── */
+/* API resellers : clés, activité, commandes et invitations            */
+/* ────────────────────────────────────────────────────────────────── */
+
+router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) => {
+  try {
+    const [keysSnapshot, apiOrdersSnapshot, invitationsSnapshot] = await Promise.all([
+      firestoreDb.collection("api_keys").orderBy("createdAt", "desc").limit(5000).get(),
+      firestoreDb.collection("orders").where("orderSource", "==", "api").limit(MAX_FETCH).get(),
+      firestoreDb.collection("api_reseller_invitations").orderBy("createdAt", "desc").limit(100).get(),
+    ]);
+
+    type KeyGroup = {
+      userId: string;
+      keyCount: number;
+      latestKeyId: string;
+      latestKeyPrefix: string;
+      latestKeyCreatedAt: string | null;
+      latestKeyRevokedAt: string | null;
+      lastApiRequestAt: string | null;
+      everUsed: boolean;
+    };
+    const keyGroups = new Map<string, KeyGroup>();
+
+    for (const doc of keysSnapshot.docs) {
+      const data = doc.data();
+      const userId = String(data.userId ?? "");
+      if (!userId) continue;
+      const createdAt = data.createdAt ? String(data.createdAt) : null;
+      const lastUsedAt = data.lastUsedAt ? String(data.lastUsedAt) : null;
+      const current = keyGroups.get(userId);
+      if (!current) {
+        keyGroups.set(userId, {
+          userId,
+          keyCount: 1,
+          latestKeyId: doc.id,
+          latestKeyPrefix: String(data.keyPrefix ?? ""),
+          latestKeyCreatedAt: createdAt,
+          latestKeyRevokedAt: data.revokedAt ? String(data.revokedAt) : null,
+          lastApiRequestAt: lastUsedAt,
+          everUsed: Boolean(lastUsedAt),
+        });
+      } else {
+        current.keyCount += 1;
+        current.everUsed = current.everUsed || Boolean(lastUsedAt);
+        if (lastUsedAt && (!current.lastApiRequestAt || lastUsedAt > current.lastApiRequestAt)) {
+          current.lastApiRequestAt = lastUsedAt;
+        }
+      }
+    }
+
+    type ApiOrderStats = {
+      total: number;
+      completed: number;
+      active: number;
+      cancelled: number;
+      failed: number;
+      spentEur: number;
+      lastOrderAt: string | null;
+    };
+    const orderStats = new Map<string, ApiOrderStats>();
+    let totalApiSpent = 0;
+    let totalApiCompleted = 0;
+
+    for (const doc of apiOrdersSnapshot.docs) {
+      const order = doc.data();
+      const userId = String(order.userId ?? "");
+      if (!userId) continue;
+      const stats = orderStats.get(userId) ?? {
+        total: 0, completed: 0, active: 0, cancelled: 0, failed: 0, spentEur: 0, lastOrderAt: null,
+      };
+      stats.total += 1;
+      const status = String(order.status ?? "").toLowerCase();
+      if (status === "completed") stats.completed += 1;
+      else if (status === "active" || status === "processing" || status === "pending_payment") stats.active += 1;
+      else if (status === "cancelled" || status === "expired") stats.cancelled += 1;
+      else if (status === "failed") stats.failed += 1;
+
+      const price = Number.parseFloat(String(order.priceNum ?? order.price ?? 0));
+      if (Number.isFinite(price) && price > 0) stats.spentEur += price;
+      const createdAt = order.createdAt ? String(order.createdAt) : null;
+      if (createdAt && (!stats.lastOrderAt || createdAt > stats.lastOrderAt)) stats.lastOrderAt = createdAt;
+      orderStats.set(userId, stats);
+    }
+
+    const userIds = Array.from(keyGroups.keys());
+    const usersById = new Map<string, Record<string, any>>();
+    for (let i = 0; i < userIds.length; i += 100) {
+      const chunk = userIds.slice(i, i + 100);
+      const snapshots = await Promise.all(chunk.map((id) => firestoreDb.collection("users").doc(id).get()));
+      for (let j = 0; j < snapshots.length; j++) {
+        if (snapshots[j].exists) usersById.set(chunk[j], snapshots[j].data() ?? {});
+      }
+    }
+
+    const resellers = userIds.map((userId) => {
+      const key = keyGroups.get(userId)!;
+      const user = usersById.get(userId) ?? {};
+      const apiOrders = orderStats.get(userId) ?? {
+        total: 0, completed: 0, active: 0, cancelled: 0, failed: 0, spentEur: 0, lastOrderAt: null,
+      };
+      const currentHash = String(user.apiKeyHash ?? "");
+      const keyActive = Boolean(currentHash && currentHash === key.latestKeyId && !key.latestKeyRevokedAt);
+      const status = keyActive
+        ? apiOrders.total > 0 ? "active_reseller" : key.everUsed ? "integrated_no_orders" : "generated_not_used"
+        : "revoked";
+      totalApiSpent += apiOrders.spentEur;
+      totalApiCompleted += apiOrders.completed;
+      return {
+        userId,
+        name: String(user.name ?? ""),
+        email: String(user.email ?? ""),
+        phone: String(user.phone ?? ""),
+        balance: Number.parseFloat(String(user.balance ?? "0")) || 0,
+        keyActive,
+        keyPrefix: key.latestKeyPrefix,
+        keyCreatedAt: key.latestKeyCreatedAt,
+        keyRevokedAt: key.latestKeyRevokedAt,
+        keyCount: key.keyCount,
+        hasEverUsedApi: key.everUsed,
+        lastApiRequestAt: key.lastApiRequestAt,
+        apiOrderCount: apiOrders.total,
+        successfulApiOrders: apiOrders.completed,
+        activeApiOrders: apiOrders.active,
+        cancelledApiOrders: apiOrders.cancelled,
+        failedApiOrders: apiOrders.failed,
+        apiSpentEur: Number(apiOrders.spentEur.toFixed(4)),
+        lastApiOrderAt: apiOrders.lastOrderAt,
+        status,
+      };
+    }).sort((a, b) =>
+      b.apiOrderCount - a.apiOrderCount ||
+      String(b.lastApiRequestAt ?? b.keyCreatedAt ?? "").localeCompare(String(a.lastApiRequestAt ?? a.keyCreatedAt ?? ""))
+    );
+
+    const invitations = await Promise.all(invitationsSnapshot.docs.map(async (doc) => {
+      const invitation = doc.data();
+      const email = String(invitation.email ?? "");
+      const existingUser = email
+        ? await firestoreDb.collection("users").where("email", "==", email).limit(1).get()
+        : null;
+      const matchedUser = existingUser?.docs[0];
+      const matchedData = matchedUser?.data() ?? {};
+      return {
+        id: doc.id,
+        email,
+        name: String(invitation.name ?? ""),
+        createdAt: invitation.createdAt ?? null,
+        status: String(invitation.status ?? "sent"),
+        registered: Boolean(matchedUser),
+        hasApiKey: Boolean(matchedData.apiKeyHash),
+      };
+    }));
+
+    const activeKeys = resellers.filter((item) => item.keyActive).length;
+    const usedKeys = resellers.filter((item) => item.hasEverUsedApi).length;
+    const resellersWithOrders = resellers.filter((item) => item.apiOrderCount > 0).length;
+
+    res.json({
+      ok: true,
+      summary: {
+        totalKeyOwners: resellers.length,
+        activeKeys,
+        usedKeys,
+        resellersWithOrders,
+        apiOrders: apiOrdersSnapshot.size,
+        completedApiOrders: totalApiCompleted,
+        apiSpentEur: Number(totalApiSpent.toFixed(4)),
+        trackedKeyRecords: keysSnapshot.size,
+      },
+      resellers,
+      invitations,
+      truncated: keysSnapshot.size >= 5000 || apiOrdersSnapshot.size >= MAX_FETCH,
+    });
+  } catch (error) {
+    console.error("Admin API resellers list error:", error);
+    res.status(500).json({ error: "Impossible de récupérer les comptes revendeurs API." });
+  }
+});
+
+router.post("/api-resellers/invite", requireAdmin, async (req: Request, res: Response) => {
+  const email = String(req.body?.email ?? "").trim().toLowerCase();
+  const name = String(req.body?.name ?? "").trim().slice(0, 120);
+  const customMessage = String(req.body?.message ?? "").trim().slice(0, 1200);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    res.status(400).json({ error: "Saisissez une adresse e-mail valide." });
+    return;
+  }
+
+  const invitationRef = firestoreDb.collection("api_reseller_invitations").doc();
+  const now = new Date().toISOString();
+  const message = [
+    "Texerra SMS met son API à la disposition des développeurs, agences et entrepreneurs qui souhaitent proposer des numéros virtuels et la réception de SMS depuis leur propre site ou application.",
+    "",
+    "Avec l’API Texerra, votre plateforme peut consulter les pays et les services disponibles, afficher les prix Texerra, créer des commandes, suivre leur état et récupérer les codes SMS.",
+    "",
+    "Pour commencer :",
+    "1. Créez votre propre compte Texerra : https://www.texerra.site/sign-up?source=api-reseller",
+    "2. Consultez le guide d'intégration : https://www.texerra.site/developers",
+    "3. Dans votre tableau de bord, ouvrez Profil puis Clé API Texerra pour générer votre clé privée.",
+    "",
+    "Chaque partenaire utilise sa propre clé API, liée à son propre compte et à son propre portefeuille Texerra. Ne partagez pas votre clé et ne l'intégrez pas dans le code visible par les visiteurs.",
+    "",
+    customMessage ? "Message de l'équipe Texerra : " + customMessage : "",
+  ].filter(Boolean).join("\n");
+
+  try {
+    await invitationRef.set({
+      email,
+      name,
+      status: "sending",
+      createdAt: now,
+      lastSentAt: null,
+      invitedBy: String((req as any).userId ?? ""),
+      customMessage,
+    });
+
+    const sent = await sendAdminContactEmail({
+      to: email,
+      name: name || "développeur",
+      subject: "Créez votre propre plateforme avec l’API Texerra SMS",
+      message,
+      dashboardUrl: "https://www.texerra.site/developers",
+    });
+
+    const userSnapshot = await firestoreDb.collection("users").where("email", "==", email).limit(1).get();
+    const userDoc = userSnapshot.docs[0];
+    if (userDoc) {
+      const notificationRef = userDoc.ref.collection("notifications").doc();
+      await notificationRef.set({
+        id: notificationRef.id,
+        type: "api_reseller_invitation",
+        title: "Découvrez l’API développeur Texerra",
+        message: "Vous pouvez désormais connecter votre propre site ou application à Texerra. Consultez la documentation, puis générez votre clé API depuis votre profil.",
+        url: "/developers",
+        read: false,
+        createdAt: now,
+      });
+    }
+
+    await invitationRef.update({
+      status: "sent",
+      lastSentAt: now,
+      recipientUserId: userDoc?.id ?? null,
+      resendId: sent.id ?? null,
+      updatedAt: new Date().toISOString(),
+    });
+    res.json({
+      ok: true,
+      invitationId: invitationRef.id,
+      notificationSent: Boolean(userDoc),
+      message: userDoc
+        ? "Invitation envoyée par e-mail et ajoutée aux notifications du compte."
+        : "Invitation envoyée par e-mail.",
+    });
+  } catch (error) {
+    console.error("Admin API reseller invitation error:", error);
+    await invitationRef.set({
+      status: "failed",
+      failedAt: new Date().toISOString(),
+      error: error instanceof Error ? error.message : "send_failed",
+    }, { merge: true }).catch(() => {});
+    res.status(502).json({ error: error instanceof Error ? error.message : "L’invitation n’a pas pu être envoyée." });
+  }
+});
+
 export default router;
