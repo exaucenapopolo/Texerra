@@ -387,6 +387,8 @@ type MessageTemplate = {
   whatsappBody: (name: string, profile?: UserContactProfile, context?: MessageContext) => string;
   emailSubject: (name: string, profile?: UserContactProfile, context?: MessageContext) => string;
   emailBody: (name: string, profile?: UserContactProfile, context?: MessageContext) => string;
+  notificationTitle?: (name: string, profile?: UserContactProfile, context?: MessageContext) => string;
+  notificationBody?: (name: string, profile?: UserContactProfile, context?: MessageContext) => string;
 };
 
 function formatContactDate(value?: string | null): string {
@@ -494,6 +496,39 @@ const MESSAGE_TEMPLATES: MessageTemplate[] = [
     whatsappBody: (name, profile) => `Bonjour ${name},\n\nVotre avis nous intéresse réellement.\n\n${contactProfileFacts(profile)}\n\nComment évaluez-vous votre expérience sur Texerra ? Qu’est-ce qui vous a plu et que devrions-nous améliorer ? Vous pouvez nous répondre librement, même si votre remarque concerne un détail. Nous lisons les retours de nos utilisateurs pour faire évoluer le service.`,
     emailSubject: () => "Votre expérience nous intéresse — Texerra SMS",
     emailBody: (name, profile) => `Nous aimerions recueillir votre avis sur votre expérience avec Texerra SMS. Nous savons que chaque utilisateur a des besoins différents et que la meilleure façon de progresser est d’écouter les personnes qui utilisent réellement la plateforme.\n\n${contactProfileFacts(profile)}\n\nQu’est-ce qui vous a donné satisfaction ? À l’inverse, y a-t-il une étape qui vous a semblé compliquée, un service que vous n’avez pas trouvé ou une information qui vous a manqué ? Vous pouvez nous faire part de vos observations sans avoir à suivre un questionnaire.\n\nNous vous remercions par avance de prendre quelques instants pour nous répondre. Votre avis sera pris en considération par notre équipe.`,
+  },
+  {
+    id: "api_reseller_invitation", group: "general", label: "Inviter à rejoindre le programme partenaire API",
+    preview: "Présenter l’API Texerra pour créer son propre site ou application et utiliser son compte comme portefeuille de commandes.",
+    whatsappBody: (name, profile) => `Bonjour ${name},
+
+Nous souhaitons vous présenter le programme partenaire API de Texerra SMS. Il vous permet de créer votre propre site ou application de vente de numéros virtuels et de réception de codes SMS, tout en vous connectant à notre catalogue de services.
+
+${contactProfileFacts(profile)}
+
+Avec l’API Texerra, votre plateforme peut consulter les pays et les services disponibles, récupérer les prix publics, passer des commandes et suivre la réception des SMS. Vous gardez votre propre compte, votre propre clé API et votre propre solde Texerra : chaque commande est débitée de votre portefeuille.
+
+Pour découvrir le fonctionnement, consultez la documentation : https://www.texerra.site/developers
+Pour générer votre clé privée, ouvrez votre tableau de bord Texerra et accédez à la section « Clé API ».
+
+Nous pouvons également vous accompagner dans la compréhension de l’API et la mise en place de votre intégration. Si ce projet vous intéresse, répondez-nous directement.`,
+    emailSubject: () => "Développez votre propre plateforme avec l’API Texerra SMS",
+    emailBody: (name, profile) => `Nous souhaitons vous présenter le programme partenaire API de Texerra SMS. Il s’adresse aux développeurs, entrepreneurs et agences qui souhaitent créer leur propre site ou application autour des numéros virtuels et de la réception de codes SMS.
+
+${contactProfileFacts(profile)}
+
+L’API Texerra vous permet d’intégrer à votre plateforme notre catalogue de pays et de services, de consulter les prix publics, de transmettre des commandes et d’en suivre l’évolution jusqu’à la réception du SMS.
+
+Vous pouvez ainsi développer votre propre expérience et servir vos clients depuis votre site ou votre application, sans devoir gérer vous-même l’approvisionnement des numéros. Chaque partenaire utilise son propre compte Texerra, sa propre clé API privée et son propre portefeuille. Le montant de chaque commande est vérifié et débité sur le solde de ce compte.
+
+Pour découvrir les fonctionnalités, les routes disponibles et les exemples d’intégration, consultez notre documentation :
+https://www.texerra.site/developers
+
+Lorsque vous êtes prêt, connectez-vous à votre tableau de bord Texerra et ouvrez la section « Clé API » pour générer votre clé privée. Gardez cette clé côté serveur et ne l’exposez jamais dans le code visible par les visiteurs de votre plateforme.
+
+Notre équipe peut vous accompagner dans la compréhension de l’API et les premières étapes de votre intégration. Vous pouvez simplement répondre à cet e-mail pour nous présenter votre projet.`,
+    notificationTitle: () => "Découvrez le programme partenaire API Texerra",
+    notificationBody: () => "Créez votre propre site ou application connecté à Texerra : consultez les services et les prix, passez des commandes et suivez les SMS. Découvrez la documentation, puis générez votre clé privée depuis votre tableau de bord.",
   },
   {
     id: "commercial", group: "general", label: "Invitation à devenir partenaire commercial",
@@ -835,10 +870,17 @@ export default function AdminPage() {
     }
 
     if (messageTarget.channel === "email" && !messageTarget.email) { setToast("Pas d’email disponible"); return; }
+    const profile = messageTarget.profile ?? messageTarget.stats;
+    const subject = messageTarget.channel === "push" && template.notificationTitle
+      ? template.notificationTitle(fn, profile, messageTarget.context)
+      : template.emailSubject(fn, profile, messageTarget.context);
+    const body = messageTarget.channel === "push" && template.notificationBody
+      ? template.notificationBody(displayName, profile, messageTarget.context)
+      : template.emailBody(displayName, profile, messageTarget.context);
     setMessageDraft({
       templateId: template.id,
-      subject: template.emailSubject(fn).slice(0, messageTarget.channel === "push" ? 120 : 180),
-      body: template.emailBody(displayName, messageTarget.profile ?? messageTarget.stats, messageTarget.context).slice(0, messageTarget.channel === "push" ? 500 : 12000),
+      subject: subject.slice(0, messageTarget.channel === "push" ? 120 : 180),
+      body: body.slice(0, messageTarget.channel === "push" ? 500 : 12000),
     });
   }
 
