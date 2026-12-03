@@ -28,8 +28,6 @@ export default function PwaManager() {
   const { user } = useAuth();
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const [showInstall, setShowInstall] = useState(false);
-  const [installDetectionComplete, setInstallDetectionComplete] = useState(false);
-  const [installStepCompleted, setInstallStepCompleted] = useState(false);
   const [pushPromptPending, setPushPromptPending] = useState(false);
   const [showUpdate, setShowUpdate] = useState(false);
   const [isIos, setIsIos] = useState(false);
@@ -39,7 +37,6 @@ export default function PwaManager() {
   const [pushError, setPushError] = useState("");
   const waitingWorker = useRef<ServiceWorker | null>(null);
   const reloadAfterUpdate = useRef(false);
-  const installOfferDetected = useRef(false);
 
   useEffect(() => {
     const standalone =
@@ -50,26 +47,14 @@ export default function PwaManager() {
       /iphone|ipad|ipod/i.test(navigator.userAgent) ||
       (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
-    if (standalone) {
-      setInstallDetectionComplete(true);
-      setInstallStepCompleted(true);
-    } else if (iosDevice) {
+    if (iosDevice && !standalone) {
       setIsIos(true);
-      setInstallDetectionComplete(true);
       if (!wasDismissed()) setShowInstall(true);
-      else setInstallStepCompleted(true);
     }
 
     const onBeforeInstallPrompt = (event: Event) => {
       event.preventDefault();
-      if (standalone) return;
-      installOfferDetected.current = true;
-      setInstallDetectionComplete(true);
-      if (wasDismissed()) {
-        setInstallStepCompleted(true);
-        return;
-      }
-      setInstallStepCompleted(false);
+      if (standalone || wasDismissed()) return;
       setShowPushPrompt(false);
       setInstallPrompt(event as InstallPromptEvent);
       setShowInstall(true);
@@ -78,17 +63,7 @@ export default function PwaManager() {
     const onAppInstalled = () => {
       setShowInstall(false);
       setInstallPrompt(null);
-      setInstallStepCompleted(true);
     };
-
-    // Certains navigateurs ne déclenchent pas beforeinstallprompt :
-    // dans ce cas, on passe directement à l'étape notifications après détection.
-    const installDetectionTimer = window.setTimeout(() => {
-      if (!installOfferDetected.current && !iosDevice && !standalone) {
-        setInstallDetectionComplete(true);
-        setInstallStepCompleted(true);
-      }
-    }, 1800);
 
     const onControllerChange = () => {
       if (reloadAfterUpdate.current) window.location.reload();
@@ -179,7 +154,6 @@ export default function PwaManager() {
       window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt as EventListener);
       window.removeEventListener("appinstalled", onAppInstalled);
       window.removeEventListener("resize", applyHubspotPosition);
-      window.clearTimeout(installDetectionTimer);
       hubspotDomObserver.disconnect();
       hubspotStyleObserver?.disconnect();
       if ("serviceWorker" in navigator) {
@@ -219,16 +193,11 @@ export default function PwaManager() {
   }, [user]);
 
   useEffect(() => {
-    if (!user || !pushPromptPending || !installDetectionComplete || !installStepCompleted || showInstall) return;
+    if (!user || !pushPromptPending || showInstall) return;
     if ("Notification" in window && Notification.permission === "default" && !wasPushDismissed()) {
       setShowPushPrompt(true);
     }
-  }, [user, pushPromptPending, installDetectionComplete, installStepCompleted, showInstall]);
-
-  const completeInstallStep = () => {
-    setShowInstall(false);
-    setInstallStepCompleted(true);
-  };
+  }, [user, pushPromptPending, showInstall]);
 
   const installApp = async () => {
     if (isIos) {
@@ -236,22 +205,16 @@ export default function PwaManager() {
       return;
     }
 
-    if (!installPrompt) {
-      completeInstallStep();
-      return;
-    }
+    if (!installPrompt) return;
     try {
       await installPrompt.prompt();
       const choice = await installPrompt.userChoice;
-      // L'étape suivante est proposée après la fermeture de la boîte native.
-      if (choice.outcome === "accepted" || choice.outcome === "dismissed") {
-        completeInstallStep();
-      }
+      await installPrompt.userChoice;
     } catch {
-      // Même si le navigateur ferme son dialogue avec une erreur, on garde un parcours accessible.
-      completeInstallStep();
+      // Le navigateur peut refuser la boîte de dialogue. Aucune installation de raccourci n'est lancée en remplacement.
     } finally {
       setInstallPrompt(null);
+      setShowInstall(false);
     }
   };
 
@@ -261,7 +224,7 @@ export default function PwaManager() {
     } catch {
       // Le stockage local peut être indisponible en navigation privée.
     }
-    completeInstallStep();
+    setShowInstall(false);
   };
 
   const dismissPushPrompt = () => {
@@ -349,7 +312,7 @@ export default function PwaManager() {
                     </p>
                     <button
                       type="button"
-                      onClick={completeInstallStep}
+                      onClick={() => setShowInstall(false)}
                       className="mt-2 text-xs font-bold text-[#b9562d] underline underline-offset-2"
                     >
                       Continuer vers les notifications
