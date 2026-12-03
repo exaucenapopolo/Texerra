@@ -646,7 +646,7 @@ router.post("/webhook/nelsiuspay", async (req, res) => {
       );
 
       if (credited) {
-      await notifyTopupStatus(topup, "completed");
+        await notifyTopupStatus(topup, "completed");
         const userDoc = await firestoreDb
           .collection("users")
           .doc(topup.userId)
@@ -770,7 +770,7 @@ router.get("/return", async (req, res) => {
         );
 
         if (credited) {
-      await notifyTopupStatus(topup, "completed");
+          await notifyTopupStatus(topup, "completed");
           const userDoc = await firestoreDb
             .collection("users")
             .doc(topup.userId)
