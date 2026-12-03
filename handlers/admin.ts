@@ -1398,7 +1398,13 @@ router.post("/contact/email", requireAdmin, async (req: Request, res: Response) 
       return;
     }
 
-    const sent = await sendAdminContactEmail({ to: email, name: String(user.name ?? "cher client"), subject, message });
+    const sent = await sendAdminContactEmail({
+      to: email,
+      name: String(user.name ?? "cher client"),
+      subject,
+      message,
+      dashboardUrl: templateId === "api_reseller_invitation" ? "https://www.texerra.site/developers" : undefined,
+    });
     const now = new Date().toISOString();
     const log = {
       channel: "email", status: "sent", source: "manual", templateId, subject, message,
@@ -1412,6 +1418,28 @@ router.post("/contact/email", requireAdmin, async (req: Request, res: Response) 
     const globalRef = firestoreDb.collection("admin_contact_logs").doc(historyRef.id);
     batch.set(globalRef, { ...log, userId });
     await batch.commit();
+
+    if (templateId === "api_reseller_invitation") {
+      try {
+        await firestoreDb.collection("api_reseller_invitations").add({
+          recipientUserId: userId,
+          email,
+          name: String(user.name ?? ""),
+          channel: "email",
+          templateId,
+          subject,
+          status: "sent",
+          createdAt: now,
+          lastSentAt: now,
+          resendId: sent.id ?? null,
+          invitedBy: String((req as any).userId ?? ""),
+          source: "admin_user_contact",
+        });
+      } catch (invitationLogError) {
+        console.error("API reseller email invitation log failed:", invitationLogError);
+      }
+    }
+
     res.json({ ok: true, id: sent.id ?? null, message: "E-mail envoyé avec succès." });
   } catch (err) {
     console.error("Admin email send error:", err);
@@ -1437,11 +1465,12 @@ router.post("/contact/push", requireAdmin, async (req: Request, res: Response) =
       return;
     }
     const user = userSnap.data()!;
+    const isApiResellerInvitation = templateId === "api_reseller_invitation";
     const sent = await sendUserPush(userId, {
       title,
       body: message,
-      url: "/dashboard",
-      type: "admin_message",
+      url: isApiResellerInvitation ? "/developers" : "/dashboard",
+      type: isApiResellerInvitation ? "api_reseller_invitation" : "admin_message",
       tag: "admin-" + Date.now(),
     });
     if (!sent.successCount) {
@@ -1463,6 +1492,28 @@ router.post("/contact/push", requireAdmin, async (req: Request, res: Response) =
     batch.set(historyRef, log);
     batch.set(firestoreDb.collection("admin_contact_logs").doc(historyRef.id), { ...log, userId });
     await batch.commit();
+
+    if (isApiResellerInvitation) {
+      try {
+        await firestoreDb.collection("api_reseller_invitations").add({
+          recipientUserId: userId,
+          email: String(user.email ?? ""),
+          name: String(user.name ?? ""),
+          channel: "push",
+          templateId,
+          subject: title,
+          status: "sent",
+          createdAt: now,
+          lastSentAt: now,
+          pushSuccessCount: sent.successCount,
+          invitedBy: String((req as any).userId ?? ""),
+          source: "admin_user_contact",
+        });
+      } catch (invitationLogError) {
+        console.error("API reseller push invitation log failed:", invitationLogError);
+      }
+    }
+
     res.json({ ok: true, successCount: sent.successCount, message: "Notification envoyée." });
   } catch (err) {
     console.error("Admin push send error:", err);
@@ -2191,6 +2242,8 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
         name: String(invitation.name ?? ""),
         createdAt: invitation.createdAt ?? null,
         status: String(invitation.status ?? "sent"),
+        channel: String(invitation.channel ?? "email"),
+        recipientUserId: String(invitation.recipientUserId ?? matchedUser?.id ?? ""),
         registered: Boolean(matchedUser),
         hasApiKey: Boolean(matchedData.apiKeyHash),
       };
@@ -2224,99 +2277,6 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
   }
 });
 
-router.post("/api-resellers/invite", requireAdmin, async (req: Request, res: Response) => {
-  const email = String(req.body?.email ?? "").trim().toLowerCase();
-  const name = String(req.body?.name ?? "").trim().slice(0, 120);
-  const customMessage = String(req.body?.message ?? "").trim().slice(0, 1200);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    res.status(400).json({ error: "Saisissez une adresse e-mail valide." });
-    return;
-  }
 
-  const invitationRef = firestoreDb.collection("api_reseller_invitations").doc();
-  const now = new Date().toISOString();
-  const message = [
-    "Texerra SMS met son API à la disposition des développeurs, agences et entrepreneurs qui souhaitent proposer des numéros virtuels et la réception de SMS depuis leur propre site ou application.",
-    "",
-    "Avec l’API Texerra, votre plateforme peut consulter les pays et les services disponibles, afficher les prix Texerra, créer des commandes, suivre leur état et récupérer les codes SMS.",
-    "",
-    "Pour commencer :",
-    "1. Créez votre propre compte Texerra : https://www.texerra.site/sign-up?source=api-reseller",
-    "2. Consultez le guide d'intégration : https://www.texerra.site/developers",
-    "3. Dans votre tableau de bord, ouvrez Profil puis Clé API Texerra pour générer votre clé privée.",
-    "",
-    "Chaque partenaire utilise sa propre clé API, liée à son propre compte et à son propre portefeuille Texerra. Ne partagez pas votre clé et ne l'intégrez pas dans le code visible par les visiteurs.",
-    "",
-    customMessage ? "Message de l'équipe Texerra : " + customMessage : "",
-  ].filter(Boolean).join("\n");
-
-  try {
-    await invitationRef.set({
-      email,
-      name,
-      status: "sending",
-      createdAt: now,
-      lastSentAt: null,
-      invitedBy: String((req as any).userId ?? ""),
-      customMessage,
-    });
-
-    const sent = await sendAdminContactEmail({
-      to: email,
-      name: name || "développeur",
-      subject: "Créez votre propre plateforme avec l’API Texerra SMS",
-      message,
-      dashboardUrl: "https://www.texerra.site/developers",
-    });
-
-    let recipientUserId: string | null = null;
-    let notificationSent = false;
-    try {
-      const userSnapshot = await firestoreDb.collection("users").where("email", "==", email).limit(1).get();
-      const userDoc = userSnapshot.docs[0];
-      if (userDoc) {
-        recipientUserId = userDoc.id;
-        const notificationRef = userDoc.ref.collection("notifications").doc();
-        await notificationRef.set({
-          id: notificationRef.id,
-          type: "api_reseller_invitation",
-          title: "Découvrez l’API développeur Texerra",
-          message: "Vous pouvez désormais connecter votre propre site ou application à Texerra. Rendez-vous sur https://www.texerra.site/developers, puis générez votre clé API depuis votre profil.",
-          url: "/developers",
-          read: false,
-          createdAt: now,
-        });
-        notificationSent = true;
-      }
-    } catch (notificationError) {
-      console.error("API reseller invitation notification failed:", notificationError);
-    }
-
-    await invitationRef.update({
-      status: "sent",
-      lastSentAt: now,
-      recipientUserId,
-      notificationSent,
-      resendId: sent.id ?? null,
-      updatedAt: new Date().toISOString(),
-    });
-    res.json({
-      ok: true,
-      invitationId: invitationRef.id,
-      notificationSent,
-      message: notificationSent
-        ? "Invitation envoyée par e-mail et ajoutée aux notifications du compte."
-        : "Invitation envoyée par e-mail.",
-    });
-  } catch (error) {
-    console.error("Admin API reseller invitation error:", error);
-    await invitationRef.set({
-      status: "failed",
-      failedAt: new Date().toISOString(),
-      error: error instanceof Error ? error.message : "send_failed",
-    }, { merge: true }).catch(() => {});
-    res.status(502).json({ error: error instanceof Error ? error.message : "L’invitation n’a pas pu être envoyée." });
-  }
-});
 
 export default router;
