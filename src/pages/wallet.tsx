@@ -1339,6 +1339,12 @@ export default function WalletPage() {
     if (step === "select" || step === "details") setSavedStep(step);
   }, [step, setSavedStep]);
 
+  useEffect(() => {
+    if (step === "success" || step === "failed") {
+      try { localStorage.removeItem(pendingTopupStorageKey); } catch {}
+    }
+  }, [step, pendingTopupStorageKey]);
+
   const amount = selectedAmount ?? (customAmount ? parseFloat(customAmount) : null);
 
   const selectedCountry = ALLOWED_COUNTRIES.find(c => c.code === countryIso) ?? null;
