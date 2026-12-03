@@ -446,6 +446,12 @@ export default function Order() {
 
   const resetOrder = () => {
     localStorage.removeItem(STORAGE_KEY);
+    removeLocalValue("order:step");
+    removeLocalValue("order:category");
+    removeLocalValue("order:service-search");
+    removeLocalValue("order:country-search");
+    removeLocalValue("order:selected-service");
+    removeLocalValue("order:selected-country");
     setDirection("back");
     setStep(1);
     setOrderId("");
