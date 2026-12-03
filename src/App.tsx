@@ -850,12 +850,21 @@ function AppRoutes() {
         }));
       } catch {}
     };
-    window.addEventListener("scroll", save, { passive: true });
+    let saveFrame = 0;
+    const scheduleSave = () => {
+      if (saveFrame) return;
+      saveFrame = window.requestAnimationFrame(() => {
+        saveFrame = 0;
+        save();
+      });
+    };
+    window.addEventListener("scroll", scheduleSave, { passive: true });
     window.addEventListener("pagehide", save);
     return () => {
       window.cancelAnimationFrame(restoreFrame);
+      if (saveFrame) window.cancelAnimationFrame(saveFrame);
       save();
-      window.removeEventListener("scroll", save);
+      window.removeEventListener("scroll", scheduleSave);
       window.removeEventListener("pagehide", save);
     };
   }, [location, setLocation]);
