@@ -1606,7 +1606,7 @@ function ProfileTab({ me }: { me: UserProfile }) {
             <div className="rounded-xl p-4 flex items-center justify-between gap-3" style={{ background: BRAND.borderSoft }}>
               <div className="min-w-0">
                 <p className="text-sm font-bold text-gray-900">Notifications push</p>
-                <p className="text-xs text-gray-500 mt-1">{pushEnabled ? "Cet appareil est enregistré pour recevoir les notifications." : "Activez-les pour recevoir vos codes sans revenir sur le site."}</p>
+                <p className="text-xs text-gray-500 mt-1">{pushEnabled ? "Cet appareil est enregistré pour recevoir les codes, les confirmations de recharge et les rappels personnalisés." : "Activez-les pour recevoir ces alertes même lorsque Texerra est fermé."}</p>
                 {!isWebPushConfigured() && <p className="text-[11px] text-amber-700 mt-1">La configuration Web Push doit encore être finalisée par l’administrateur.</p>}
               </div>
               <button type="button" onClick={togglePush} disabled={notificationSaving || (!pushEnabled && !isWebPushConfigured())} className="shrink-0 px-4 py-2.5 rounded-xl text-xs font-bold text-white disabled:opacity-50" style={{ background: pushEnabled ? BRAND.inkMuted : BRAND.primary }}>
