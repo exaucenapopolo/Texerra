@@ -2,6 +2,7 @@ import { Link } from "wouter";
 import { Shield, Zap, Globe2, HeadphonesIcon, ArrowRight, MessageSquare, ChevronDown, TrendingUp, Star, Users, CheckCircle2, Bell } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useState, useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useMeta } from "../lib/use-meta";
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion";
 
@@ -1196,16 +1197,37 @@ export default function Home() {
     canonical: "https://texerra.site/",
   });
 
-  const [stats, setStats] = useState<Stats | null>(null);
-  const [services, setServices] = useState<Service[]>([]);
-  const [countries, setCountries] = useState<Country[]>([]);
   const [showAllCountries, setShowAllCountries] = useState(false);
-
-  useEffect(() => {
-    fetch("/api/stats").then(res => res.json()).then(setStats).catch(() => {});
-    fetch("/api/services").then(res => res.json()).then(setServices).catch(() => {});
-    fetch("/api/countries").then(res => res.json()).then(setCountries).catch(() => {});
-  }, []);
+  const { data: stats = null } = useQuery<Stats>({
+    queryKey: ["/api/stats"],
+    queryFn: async () => {
+      const response = await fetch("/api/stats");
+      if (!response.ok) throw new Error("Statistiques indisponibles");
+      return response.json();
+    },
+    staleTime: 5 * 60_000,
+    gcTime: 7 * 24 * 60 * 60_000,
+  });
+  const { data: services = [] } = useQuery<Service[]>({
+    queryKey: ["/api/services"],
+    queryFn: async () => {
+      const response = await fetch("/api/services");
+      if (!response.ok) throw new Error("Catalogue indisponible");
+      return response.json();
+    },
+    staleTime: 5 * 60_000,
+    gcTime: 7 * 24 * 60 * 60_000,
+  });
+  const { data: countries = [] } = useQuery<Country[]>({
+    queryKey: ["/api/countries"],
+    queryFn: async () => {
+      const response = await fetch("/api/countries");
+      if (!response.ok) throw new Error("Pays indisponibles");
+      return response.json();
+    },
+    staleTime: 5 * 60_000,
+    gcTime: 7 * 24 * 60 * 60_000,
+  });
 
   const visibleCountries = showAllCountries ? (countries ?? []) : (countries ?? []).slice(0, 24);
 
