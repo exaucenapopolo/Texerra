@@ -489,6 +489,7 @@ apiV1Router.post("/orders", async (req, res) => {
   const marginEur = costUsd !== null ? priceEur - costUsd * USD_TO_EUR : null;
 
   const requestHash = sha256(userId + "|" + idempotencyKey);
+  const requestFingerprint = sha256(countryIso + "|" + service.serviceId);
   const idempotencyRef = firestoreDb.collection("api_idempotency").doc(requestHash);
   const userRef = firestoreDb.collection("users").doc(userId);
   const orderId = randomBytes(16).toString("hex");
@@ -504,8 +505,13 @@ apiV1Router.post("/orders", async (req, res) => {
       const idempotencySnapshot = await transaction.get(idempotencyRef);
       if (idempotencySnapshot.exists) {
         const existing = idempotencySnapshot.data() ?? {};
-        if (existing.status === "completed" && existing.orderId) existingOrderId = String(existing.orderId);
-        else transactionError = existing.status === "processing" ? "idempotency_in_progress" : "idempotency_key_used";
+        if (existing.requestFingerprint && existing.requestFingerprint !== requestFingerprint) {
+          transactionError = "idempotency_payload_mismatch";
+        } else if (existing.status === "completed" && existing.orderId) {
+          existingOrderId = String(existing.orderId);
+        } else {
+          transactionError = existing.status === "processing" ? "idempotency_in_progress" : "idempotency_key_used";
+        }
         return;
       }
 
@@ -543,6 +549,7 @@ apiV1Router.post("/orders", async (req, res) => {
         orderId,
         status: "processing",
         priceEur,
+        requestFingerprint,
         createdAt: now,
       });
     });
@@ -565,6 +572,7 @@ apiV1Router.post("/orders", async (req, res) => {
     const messages: Record<string, { status: number; message: string }> = {
       idempotency_in_progress: { status: 409, message: "Cette requête est déjà en cours." },
       idempotency_key_used: { status: 409, message: "Cette clé de requête a déjà été utilisée. Utilisez une nouvelle clé pour une nouvelle commande." },
+      idempotency_payload_mismatch: { status: 409, message: "Cette clé d’idempotence est déjà associée à une autre combinaison pays/service. Utilisez une nouvelle clé pour cette commande." },
       account_not_found: { status: 404, message: "Compte Texerra introuvable." },
       insufficient_balance: { status: 402, message: "Votre solde Texerra est insuffisant. Rechargez votre portefeuille avant de commander." },
     };
