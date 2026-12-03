@@ -2140,7 +2140,7 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
       const keyActive = Boolean(currentHash && currentHash === key.latestKeyId && !key.latestKeyRevokedAt);
       const currentKeyUsed = Boolean(keyActive && key.latestKeyLastUsedAt);
       const status = keyActive
-        ? apiOrders.total > 0 ? "active_reseller" : currentKeyUsed ? "integrated_no_orders" : "generated_not_used"
+        ? currentKeyUsed ? apiOrders.total > 0 ? "active_reseller" : "integrated_no_orders" : "generated_not_used"
         : "revoked";
       totalApiSpent += apiOrders.spentEur;
       totalCompletedApiSpend += apiOrders.completedSpendEur;
@@ -2269,33 +2269,41 @@ router.post("/api-resellers/invite", requireAdmin, async (req: Request, res: Res
       dashboardUrl: "https://www.texerra.site/developers",
     });
 
-    const userSnapshot = await firestoreDb.collection("users").where("email", "==", email).limit(1).get();
-    const userDoc = userSnapshot.docs[0];
-    if (userDoc) {
-      const notificationRef = userDoc.ref.collection("notifications").doc();
-      await notificationRef.set({
-        id: notificationRef.id,
-        type: "api_reseller_invitation",
-        title: "Découvrez l’API développeur Texerra",
-        message: "Vous pouvez désormais connecter votre propre site ou application à Texerra. Consultez la documentation, puis générez votre clé API depuis votre profil.",
-        url: "/developers",
-        read: false,
-        createdAt: now,
-      });
+    let userDoc: FirebaseFirestore.QueryDocumentSnapshot | undefined;
+    let notificationSent = false;
+    try {
+      const userSnapshot = await firestoreDb.collection("users").where("email", "==", email).limit(1).get();
+      userDoc = userSnapshot.docs[0];
+      if (userDoc) {
+        const notificationRef = userDoc.ref.collection("notifications").doc();
+        await notificationRef.set({
+          id: notificationRef.id,
+          type: "api_reseller_invitation",
+          title: "Découvrez l’API développeur Texerra",
+          message: "Vous pouvez désormais connecter votre propre site ou application à Texerra. Rendez-vous sur https://www.texerra.site/developers, puis générez votre clé API depuis votre profil.",
+          url: "/developers",
+          read: false,
+          createdAt: now,
+        });
+        notificationSent = true;
+      }
+    } catch (notificationError) {
+      console.error("API reseller invitation notification failed:", notificationError);
     }
 
     await invitationRef.update({
       status: "sent",
       lastSentAt: now,
       recipientUserId: userDoc?.id ?? null,
+      notificationSent,
       resendId: sent.id ?? null,
       updatedAt: new Date().toISOString(),
     });
     res.json({
       ok: true,
       invitationId: invitationRef.id,
-      notificationSent: Boolean(userDoc),
-      message: userDoc
+      notificationSent,
+      message: notificationSent
         ? "Invitation envoyée par e-mail et ajoutée aux notifications du compte."
         : "Invitation envoyée par e-mail.",
     });
