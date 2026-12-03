@@ -349,7 +349,7 @@ function publicOrder(orderId: string, order: Record<string, any>) {
   const numericPrice = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
   return {
     id: orderId,
-    service: service?.serviceId ?? String(order.serviceCode ?? "").toLowerCase(),
+    service: service?.serviceId ?? "unknown",
     serviceName: service?.displayName ?? "Service",
     country: country ? { code: country.iso, name: country.fr } : null,
     phoneNumber: order.phoneNumber ?? null,
@@ -643,7 +643,42 @@ apiV1Router.post("/orders", async (req, res) => {
     });
   } catch (error) {
     console.error("[developer-api] allocated order persistence failed:", error);
-    apiError(res, 500, "order_persistence_pending", "Le numéro a été attribué, mais son enregistrement est en cours de vérification. Contactez le support en indiquant votre clé de requête.");
+
+    // Compensation : si l'écriture finale échoue après l'attribution du numéro,
+    // tenter d'annuler la réservation externe et de recréditer le portefeuille.
+    await cancelOrder(Number(providerOrder.id)).catch((cancelError) => {
+      console.error("[developer-api] allocated number cancellation failed:", cancelError);
+    });
+
+    try {
+      await firestoreDb.runTransaction(async (transaction) => {
+        const [userSnapshot, idempotencySnapshot, orderSnapshot] = await Promise.all([
+          transaction.get(userRef),
+          transaction.get(idempotencyRef),
+          transaction.get(orderRef),
+        ]);
+        const idempotency = idempotencySnapshot.data() ?? {};
+        if (!idempotencySnapshot.exists || idempotency.status !== "processing" || !orderSnapshot.exists) return;
+
+        if (userSnapshot.exists) {
+          const balance = Number.parseFloat(String(userSnapshot.data()?.balance ?? "0"));
+          transaction.update(userRef, {
+            balance: (balance + priceEur).toFixed(4),
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        transaction.delete(orderRef);
+        transaction.update(idempotencyRef, {
+          status: "failed",
+          failedAt: new Date().toISOString(),
+          failureCode: "persistence_failed",
+        });
+      });
+      apiError(res, 503, "order_persistence_failed", "La commande n’a pas pu être enregistrée. La tentative a été annulée et votre solde recrédité.");
+    } catch (rollbackError) {
+      console.error("[developer-api] allocation compensation failed:", rollbackError);
+      apiError(res, 500, "refund_pending", "La commande doit être vérifiée par le support avant une nouvelle tentative. Communiquez votre clé Idempotency-Key.");
+    }
     return;
   }
 
