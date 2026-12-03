@@ -353,6 +353,12 @@ export default function Order() {
     if (!order) return;
     if (order.status === "cancelled" || order.status === "expired" || order.status === "completed" || order.smsCode) {
       localStorage.removeItem(STORAGE_KEY);
+      removeLocalValue("order:step");
+      removeLocalValue("order:category");
+      removeLocalValue("order:service-search");
+      removeLocalValue("order:country-search");
+      removeLocalValue("order:selected-service");
+      removeLocalValue("order:selected-country");
     }
   }, [order?.status, order?.smsCode]);
 
