@@ -95,6 +95,19 @@ export default function DeveloperPage() {
     detail: string;
   }>>([]);
   const [testError, setTestError] = useState("");
+  const [liveOrderCountry, setLiveOrderCountry] = useState("CM");
+  const [liveOrderService, setLiveOrderService] = useState("whatsapp");
+  const [liveOrderBusy, setLiveOrderBusy] = useState(false);
+  const [liveOrderError, setLiveOrderError] = useState("");
+  const [liveOrderResult, setLiveOrderResult] = useState<{
+    id: string;
+    phoneNumber?: string | null;
+    serviceName?: string;
+    price: number;
+    status: string;
+    smsCode?: string | null;
+    historyConfirmed: boolean;
+  } | null>(null);
   const apiBase = useMemo(() => (typeof window !== "undefined" ? window.location.origin + "/api/v1" : "https://www.texerra.site/api/v1"), []);
 
   const loadKey = useCallback(async () => {
@@ -270,6 +283,87 @@ export default function DeveloperPage() {
       else setTestError(failed + " vérification(s) ont échoué. Consultez les réponses ci-dessous.");
     } finally {
       setTestBusy(false);
+    }
+  };
+
+  const runLiveOrderTest = async () => {
+    const secret = testKey.trim();
+    const country = liveOrderCountry.trim().toUpperCase();
+    const service = liveOrderService.trim().toLowerCase();
+
+    if (!secret) {
+      setLiveOrderError("Saisissez d’abord une clé API valide.");
+      return;
+    }
+    if (!/^[A-Z]{2}$/.test(country) || !service) {
+      setLiveOrderError("Renseignez un code pays ISO et un identifiant de service valides.");
+      return;
+    }
+
+    setLiveOrderBusy(true);
+    setLiveOrderError("");
+    setLiveOrderResult(null);
+
+    try {
+      const headers = { "X-Texerra-Key": secret };
+      const catalogResponse = await fetch(apiBase + "/services?country=" + encodeURIComponent(country), { headers });
+      const catalogPayload = await readJson<{ data?: Array<{ id: string; name: string; available: boolean; price: number | null; currency: string }> }>(catalogResponse);
+      if (!catalogResponse.ok) throw new Error(catalogPayload.error?.message || "Impossible de charger les tarifs Texerra.");
+      const selected = (catalogPayload.data ?? []).find((item) => item.id.toLowerCase() === service);
+      if (!selected || !selected.available || selected.price === null) {
+        throw new Error("Ce service n’est pas disponible dans ce pays. Vérifiez le catalogue avant de recommencer.");
+      }
+
+      const confirmed = window.confirm(
+        "COMMANDE RÉELLE — " + selected.name + " / " + country + "\n" +
+        "Prix Texerra : " + selected.price.toFixed(4) + " EUR.\n\n" +
+        "Cette action va débiter votre portefeuille Texerra et acheter un vrai numéro. " +
+        "Le numéro restera dans votre historique et pourra recevoir un SMS. Continuer ?"
+      );
+      if (!confirmed) return;
+
+      const idempotencyKey = crypto.randomUUID();
+      const orderResponse = await fetch(apiBase + "/orders", {
+        method: "POST",
+        headers: {
+          ...headers,
+          "Content-Type": "application/json",
+          "Idempotency-Key": idempotencyKey,
+        },
+        body: JSON.stringify({ country, service }),
+      });
+      const orderPayload = await readJson<{ data?: {
+        id: string;
+        phoneNumber?: string | null;
+        serviceName?: string;
+        price: number;
+        status: string;
+      } }>(orderResponse);
+
+      if (!orderResponse.ok || !orderPayload.data?.id) {
+        throw new Error(orderPayload.error?.message || "La commande réelle a échoué.");
+      }
+
+      const order = orderPayload.data;
+      const [detailResponse, historyResponse] = await Promise.all([
+        fetch(apiBase + "/orders/" + encodeURIComponent(order.id), { headers }),
+        fetch(apiBase + "/orders?limit=10", { headers }),
+      ]);
+      const detailPayload = await readJson<{ data?: { smsCode?: string | null; status?: string } }>(detailResponse);
+      const historyPayload = await readJson<{ data?: Array<{ id: string }> }>(historyResponse);
+      setLiveOrderResult({
+        id: order.id,
+        phoneNumber: order.phoneNumber ?? null,
+        serviceName: order.serviceName ?? selected.name,
+        price: Number(order.price ?? selected.price),
+        status: detailPayload.data?.status ?? order.status,
+        smsCode: detailPayload.data?.smsCode ?? null,
+        historyConfirmed: Array.isArray(historyPayload.data) && historyPayload.data.some((entry) => entry.id === order.id),
+      });
+    } catch (reason) {
+      setLiveOrderError(reason instanceof Error ? reason.message : "Impossible de terminer le test de commande réelle.");
+    } finally {
+      setLiveOrderBusy(false);
     }
   };
 
@@ -450,6 +544,61 @@ export default function DeveloperPage() {
 
           <div className="mt-4 rounded-xl border border-[#e7dfd4] bg-[#faf8f4] p-3 text-xs leading-5 text-[#756d63]">
             Le cinquième test envoie volontairement une commande incomplète. Le serveur doit répondre <code>400 invalid_request</code> avant de réserver le moindre montant ou de contacter le fournisseur. Ces vérifications ne créent aucune commande payante.
+          </div>
+
+          <div className="mt-5 border-t border-[#eee8df] pt-5">
+            <div className="flex items-center gap-2 text-[#29231f]">
+              <LockKeyhole className="h-4 w-4 text-[#b95634]" />
+              <h3 className="text-sm font-extrabold">Test facultatif d’une vraie commande</h3>
+            </div>
+            <p className="mt-2 text-xs leading-5 text-[#81796f]">
+              Ce test vérifie également l’achat, le débit du portefeuille, la lecture de la commande et son apparition dans l’historique. Il effectue un achat réel : aucun débit n’a lieu sans votre confirmation explicite.
+            </p>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <label className="block text-xs font-bold text-[#514a42]">
+                Pays (code ISO)
+                <input
+                  value={liveOrderCountry}
+                  onChange={(event) => setLiveOrderCountry(event.target.value.toUpperCase())}
+                  maxLength={2}
+                  placeholder="CM"
+                  className="mt-2 w-full rounded-xl border border-[#e2d9ce] bg-[#fbfaf7] px-3 py-2.5 font-mono text-sm outline-none focus:border-[#b95634]"
+                />
+              </label>
+              <label className="block text-xs font-bold text-[#514a42]">
+                Identifiant du service
+                <input
+                  value={liveOrderService}
+                  onChange={(event) => setLiveOrderService(event.target.value.toLowerCase())}
+                  placeholder="whatsapp"
+                  className="mt-2 w-full rounded-xl border border-[#e2d9ce] bg-[#fbfaf7] px-3 py-2.5 font-mono text-sm outline-none focus:border-[#b95634]"
+                />
+              </label>
+            </div>
+            <button
+              type="button"
+              onClick={() => void runLiveOrderTest()}
+              disabled={liveOrderBusy || !testKey.trim()}
+              className="mt-4 inline-flex items-center gap-2 rounded-xl border border-[#c77c5d] bg-[#fff7f1] px-4 py-3 text-sm font-bold text-[#9a482b] hover:bg-[#ffede1] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {liveOrderBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+              {liveOrderBusy ? "Vérification de la commande…" : "Lancer une vraie commande"}
+            </button>
+            {liveOrderError && <div className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-xs leading-5 text-red-700">{liveOrderError}</div>}
+            {liveOrderResult && (
+              <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
+                <div className="flex items-center gap-2 text-sm font-extrabold text-emerald-800"><CheckCircle2 className="h-4 w-4" />Commande créée via l’API</div>
+                <div className="mt-3 grid gap-2 text-xs text-emerald-900 sm:grid-cols-2">
+                  <p>Service : <strong>{liveOrderResult.serviceName}</strong></p>
+                  <p>Numéro : <strong>{liveOrderResult.phoneNumber || "En cours d’attribution"}</strong></p>
+                  <p>Débit : <strong>{liveOrderResult.price.toFixed(4)} EUR</strong></p>
+                  <p>Statut : <strong>{liveOrderResult.status}</strong></p>
+                  <p>Historique : <strong>{liveOrderResult.historyConfirmed ? "Commande retrouvée" : "Vérification en attente"}</strong></p>
+                  {liveOrderResult.smsCode && <p>Code SMS : <strong>{liveOrderResult.smsCode}</strong></p>}
+                </div>
+                <p className="mt-3 break-all font-mono text-[10px] text-emerald-800">ID : {liveOrderResult.id}</p>
+              </div>
+            )}
           </div>
         </section>
 
