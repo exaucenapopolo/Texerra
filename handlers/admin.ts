@@ -2092,6 +2092,7 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
     const orderStats = new Map<string, ApiOrderStats>();
     let totalApiSpent = 0;
     let totalCompletedApiSpend = 0;
+    let totalActiveApiAmount = 0;
     let totalApiCompleted = 0;
 
     for (const doc of apiOrdersSnapshot.docs) {
@@ -2143,6 +2144,7 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
         : "revoked";
       totalApiSpent += apiOrders.spentEur;
       totalCompletedApiSpend += apiOrders.completedSpendEur;
+      totalActiveApiAmount += apiOrders.activeSpendEur;
       totalApiCompleted += apiOrders.completed;
       return {
         userId,
@@ -2209,6 +2211,7 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
         completedApiOrders: totalApiCompleted,
         apiSpentEur: Number(totalCompletedApiSpend.toFixed(4)),
         apiGrossVolumeEur: Number(totalApiSpent.toFixed(4)),
+        activeApiAmountEur: Number(totalActiveApiAmount.toFixed(4)),
         trackedKeyRecords: keysSnapshot.size,
       },
       resellers,
