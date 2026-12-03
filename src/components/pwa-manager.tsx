@@ -208,7 +208,6 @@ export default function PwaManager() {
     if (!installPrompt) return;
     try {
       await installPrompt.prompt();
-      const choice = await installPrompt.userChoice;
       await installPrompt.userChoice;
     } catch {
       // Le navigateur peut refuser la boîte de dialogue. Aucune installation de raccourci n'est lancée en remplacement.
