@@ -13,6 +13,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../lib/auth-context";
 import { svcIconUrl } from "../lib/serviceIcons";
 import { ServiceMark } from "../components/service-mark";
+import { usePersistentState, removeLocalValue } from "../lib/offline-persistence";
 
 const STORAGE_KEY = "texerra_active_order";
 
@@ -204,13 +205,13 @@ export default function Order() {
   );
 
   // État
-  const [step, setStep] = useState(1);
+  const [step, setStep] = usePersistentState<number>("order:step", 1);
   const [direction, setDirection] = useState<"forward" | "back">("forward");
-  const [activeCategory, setActiveCategory] = useState<CategoryId>("all");
-  const [serviceSearch, setServiceSearch] = useState("");
-  const [countrySearch, setCountrySearch] = useState("");
-  const [selectedService, setSelectedService] = useState<SelectedService | null>(null);
-  const [selectedCountry, setSelectedCountry] = useState<SelectedCountry | null>(null);
+  const [activeCategory, setActiveCategory] = usePersistentState<CategoryId>("order:category", "all");
+  const [serviceSearch, setServiceSearch] = usePersistentState<string>("order:service-search", "");
+  const [countrySearch, setCountrySearch] = usePersistentState<string>("order:country-search", "");
+  const [selectedService, setSelectedService] = usePersistentState<SelectedService | null>("order:selected-service", null);
+  const [selectedCountry, setSelectedCountry] = usePersistentState<SelectedCountry | null>("order:selected-country", null);
   const [orderId, setOrderId] = useState<string>("");
   const [orderError, setOrderError] = useState<string>("");
   const [copied, setCopied] = useState(false);
@@ -234,6 +235,12 @@ export default function Order() {
       }
     } catch {
       localStorage.removeItem(STORAGE_KEY);
+      removeLocalValue("order:step");
+      removeLocalValue("order:category");
+      removeLocalValue("order:service-search");
+      removeLocalValue("order:country-search");
+      removeLocalValue("order:selected-service");
+      removeLocalValue("order:selected-country");
     }
   }, []);
 
