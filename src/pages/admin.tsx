@@ -922,6 +922,9 @@ export default function AdminPage() {
         }
         await apiPost("/contact/email", firebaseToken, { ...emailPayload, allowDuplicate: true });
       }
+      if (messageDraft.templateId === "api_reseller_invitation") {
+        window.dispatchEvent(new Event("texerra:api-reseller-invitation-sent"));
+      }
       setToast(`E-mail envoyé à ${messageTarget.email}.`);
       setMessagePickerOpen(false);
       setMessageTarget(null);
@@ -955,6 +958,9 @@ export default function AdminPage() {
         title: messageDraft.subject.trim().slice(0, 120),
         message: messageDraft.body.trim().slice(0, 500),
       });
+      if (messageDraft.templateId === "api_reseller_invitation") {
+        window.dispatchEvent(new Event("texerra:api-reseller-invitation-sent"));
+      }
       setToast("Notification push envoyée à " + (result.successCount ?? 1) + " appareil(s).");
       setMessagePickerOpen(false);
       setMessageTarget(null);
