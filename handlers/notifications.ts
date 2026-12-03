@@ -218,7 +218,9 @@ function pickOffer(prices: any, orders: any[]) {
     const previousService = String(lastOrder.serviceCode ?? "");
     const previousCountry = String(lastOrder.countryCode ?? "");
     const preferredCountryId = /^\d+$/.test(previousCountry) ? Number(previousCountry) : grizzlyIdFromIso(previousCountry);
-    const preferred = available.find((item) => item.serviceCode === previousService && item.countryId === preferredCountryId);
+    const preferred = available
+      .filter((item) => item.serviceCode === previousService && item.countryId === preferredCountryId)
+      .sort((a, b) => a.price - b.price)[0];
     if (preferred) return preferred;
   }
 
@@ -273,6 +275,10 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
     const user = userDoc.data();
     if (user.notificationPreferences?.retentionEnabled === false) { skippedCount++; return; }
 
+    const notificationRef = userDoc.ref.collection("notifications").doc("daily-" + today);
+    const existingNotification = await notificationRef.get();
+    if (existingNotification.exists || user.retentionLastSentDate === today) { skippedCount++; return; }
+
     let latestOrder: any = null;
     try {
       const orderSnap = await firestoreDb.collection("orders")
@@ -298,8 +304,6 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
     ];
     const title = offer ? offer.service + " · " + offer.country : "Votre conseil Texerra du jour";
     const message = messages[sequence % messages.length].slice(0, 480);
-    const notificationRef = userDoc.ref.collection("notifications").doc("daily-" + today);
-
     const created = await firestoreDb.runTransaction(async (transaction) => {
       const freshUser = await transaction.get(userDoc.ref);
       const existing = await transaction.get(notificationRef);
