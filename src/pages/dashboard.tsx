@@ -1616,7 +1616,7 @@ function ProfileTab({ me }: { me: UserProfile }) {
             <div className="rounded-xl p-4 flex items-center justify-between gap-3" style={{ background: BRAND.borderSoft }}>
               <div className="min-w-0">
                 <p className="text-sm font-bold text-gray-900">Rappels personnalisés</p>
-                <p className="text-xs text-gray-500 mt-1">Recevoir des suggestions de numéros et de services lorsque vous n’utilisez plus Texerra.</p>
+                <p className="text-xs text-gray-500 mt-1">Recevoir chaque jour une suggestion personnalisée sur les services, les pays et les tarifs disponibles.</p>
               </div>
               <button type="button" role="switch" aria-checked={retentionEnabled} onClick={toggleRetention} disabled={notificationSaving} className="relative w-11 h-6 rounded-full shrink-0 transition-colors disabled:opacity-50" style={{ background: retentionEnabled ? BRAND.success : "#B8B2A8" }}>
                 <span className="absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform" style={{ transform: retentionEnabled ? "translateX(22px)" : "translateX(2px)" }} />
@@ -2023,11 +2023,21 @@ export default function Dashboard() {
             <div className="space-y-2">
               {notificationData?.notifications?.slice(0, 5).map((notification: any) => (
                 <div key={notification.id} className="flex items-start gap-3 rounded-xl p-3" style={{ background: notification.read ? "#F9FAFB" : BRAND.primarySoft, border: `1px solid ${notification.read ? BRAND.borderSoft : BRAND.primaryBorder || "#E8A47F"}` }}>
-                  <div className="min-w-0 flex-1">
+                  <Link
+                    href={notification.url || (
+                      notification.type === "sms_code"
+                        ? "/dashboard?order=" + encodeURIComponent(notification.orderId || "")
+                        : notification.type === "topup_status"
+                          ? "/wallet?topup=" + encodeURIComponent(notification.topupId || "") + "&result=" + (notification.status === "completed" ? "credited" : "failed")
+                          : notification.type === "retention" ? "/order" : "/dashboard"
+                    )}
+                    onClick={() => markNotificationRead(notification.id).catch(() => {})}
+                    className="min-w-0 flex-1 block"
+                  >
                     <div className="text-sm font-semibold text-gray-900">{notification.title || "Notification Texerra"}</div>
                     <p className="text-xs text-gray-600 mt-1 leading-relaxed">{notification.message}</p>
                     <p className="text-[10px] text-gray-400 mt-1">{notification.createdAt ? new Date(notification.createdAt).toLocaleString("fr-FR") : ""}</p>
-                  </div>
+                  </Link>
                   {!notification.read && (
                     <button onClick={() => markNotificationRead(notification.id).catch(() => {})} className="shrink-0 text-[11px] font-semibold px-2 py-1 rounded-lg border border-gray-200 bg-white text-gray-600">Lu</button>
                   )}
