@@ -307,7 +307,7 @@ export default function DeveloperPage() {
     try {
       const headers = { "X-Texerra-Key": secret };
       const catalogResponse = await fetch(apiBase + "/services?country=" + encodeURIComponent(country), { headers });
-      const catalogPayload = await readJson<{ data?: Array<{ id: string; name: string; available: boolean; price: number | null; currency: string }> }>(catalogResponse);
+      const catalogPayload = await readJson<Array<{ id: string; name: string; available: boolean; price: number | null; currency: string }>>(catalogResponse);
       if (!catalogResponse.ok) throw new Error(catalogPayload.error?.message || "Impossible de charger les tarifs Texerra.");
       const selected = (catalogPayload.data ?? []).find((item) => item.id.toLowerCase() === service);
       if (!selected || !selected.available || selected.price === null) {
@@ -332,13 +332,13 @@ export default function DeveloperPage() {
         },
         body: JSON.stringify({ country, service }),
       });
-      const orderPayload = await readJson<{ data?: {
+      const orderPayload = await readJson<{
         id: string;
         phoneNumber?: string | null;
         serviceName?: string;
         price: number;
         status: string;
-      } }>(orderResponse);
+      }>(orderResponse);
 
       if (!orderResponse.ok || !orderPayload.data?.id) {
         throw new Error(orderPayload.error?.message || "La commande réelle a échoué.");
@@ -349,8 +349,8 @@ export default function DeveloperPage() {
         fetch(apiBase + "/orders/" + encodeURIComponent(order.id), { headers }),
         fetch(apiBase + "/orders?limit=10", { headers }),
       ]);
-      const detailPayload = await readJson<{ data?: { smsCode?: string | null; status?: string } }>(detailResponse);
-      const historyPayload = await readJson<{ data?: Array<{ id: string }> }>(historyResponse);
+      const detailPayload = await readJson<{ smsCode?: string | null; status?: string }>(detailResponse);
+      const historyPayload = await readJson<Array<{ id: string }>>(historyResponse);
       setLiveOrderResult({
         id: order.id,
         phoneNumber: order.phoneNumber ?? null,
