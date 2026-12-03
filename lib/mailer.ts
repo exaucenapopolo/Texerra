@@ -67,17 +67,22 @@ function shell(preheader: string, _accentLine: string, body: string, dashboardUr
   const normalizedDashboardUrl = dashboardUrl.replace(/\/$/, "");
   const isCommercialDashboard = normalizedDashboardUrl.endsWith("/commercial");
   const isAdminDashboard = normalizedDashboardUrl.endsWith("/admin");
+  const isDeveloperDocs = normalizedDashboardUrl.endsWith("/developers");
   const dashboardTitle = isAdminDashboard
     ? "Accédez à l'administration Texerra"
-    : isCommercialDashboard ? "Retrouvez votre espace commercial" : "Retrouvez votre espace Texerra";
+    : isCommercialDashboard ? "Retrouvez votre espace commercial"
+      : isDeveloperDocs ? "Découvrez l'API développeur Texerra" : "Retrouvez votre espace Texerra";
   const dashboardDescription = isAdminDashboard
     ? "Retrouvez les outils de suivi et de gestion de l'équipe Texerra SMS."
     : isCommercialDashboard
       ? "Vos clients attribués, vos ventes et le suivi de vos commissions sont accessibles depuis votre espace commercial."
-      : "Vos commandes, vos numéros, vos dépôts et votre solde sont accessibles depuis votre tableau de bord.";
+      : isDeveloperDocs
+        ? "Consultez les routes, les exemples de code et les règles pour connecter votre propre site ou application à Texerra."
+        : "Vos commandes, vos numéros, vos dépôts et votre solde sont accessibles depuis votre tableau de bord.";
   const dashboardButton = isAdminDashboard
     ? "Ouvrir l'administration"
-    : isCommercialDashboard ? "Ouvrir mon espace commercial" : "Ouvrir mon tableau de bord";
+    : isCommercialDashboard ? "Ouvrir mon espace commercial"
+      : isDeveloperDocs ? "Consulter la documentation API" : "Ouvrir mon tableau de bord";
   const partnerRows = PARTNERS.map((partner) => `
     <tr>
       <td style="padding:13px 0;border-bottom:1px solid #eceff1;">
