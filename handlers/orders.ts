@@ -379,6 +379,7 @@ router.get("/:id", requireAuth, async (req, res) => {
             title: "Votre code SMS est arrivé",
             message: `Le code ${result.code} pour ${serviceLabel} est disponible. Consultez votre commande pour le copier.`,
             orderId,
+            url: "/dashboard?order=" + encodeURIComponent(orderId),
             serviceCode: order.serviceCode,
             countryCode: order.countryCode,
             phoneNumber: order.phoneNumber,
