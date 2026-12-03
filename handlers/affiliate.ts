@@ -16,6 +16,7 @@
  */
 
 import { Router, type Request, type Response, type NextFunction } from "express";
+import { FieldValue } from "firebase-admin/firestore";
 import { firestoreDb, getAdminAuth } from "../lib/firebase-admin.js";
 import { requireAuth } from "../lib/requireAuth.js";
 import { sendAdminContactEmail, sendPartnerApprovalEmail } from "../lib/mailer.js";
@@ -1013,24 +1014,34 @@ router.post("/admin/contact", requireAffiliateAdmin, async (req: Request, res: R
     const email = String(target.email ?? "").trim();
     if (!email) { res.status(400).json({ error: "Aucune adresse e-mail disponible pour ce destinataire." }); return; }
 
-    const sent = await sendAdminContactEmail({
-      to: email,
-      name: String(target.name ?? "cher partenaire"),
-      subject,
-      message,
-      dashboardUrl: isCommercial ? "https://www.texerra.site/commercial" : "https://www.texerra.site/dashboard",
-    });
-    const log = {
-      channel: "email", status: "sent", templateId, subject, message,
-      recipient: email, recipientName: String(target.name ?? ""),
-      recipientType: targetType, recipientId: targetId,
-      resendId: sent.id ?? null, createdAt: new Date().toISOString(),
-    };
-    const historyRef = targetRef.collection("contactHistory").doc();
-    const batch = firestoreDb.batch();
-    batch.set(historyRef, log);
-    batch.set(firestoreDb.collection("admin_contact_logs").doc(historyRef.id), { ...log, userId: isCommercial ? null : targetId, commercialId: isCommercial ? targetId : null });
-    await batch.commit();
+    let sent:Awaited<ReturnType<typeof sendAdminContactEmail>>;
+    try{sent=await sendAdminContactEmail({to:email,name:String(target.name??"cher partenaire"),subject,message,
+      dashboardUrl:isCommercial?"https://www.texerra.site/commercial":"https://www.texerra.site/dashboard"});}
+    catch(sendError){
+      const failedAt=new Date().toISOString();
+      if(isCommercial){
+        const failedLog={channel:"email",status:"failed",source:"manual",templateId,subject,message,recipient:email,
+          recipientName:String(target.name??""),recipientType:targetType,recipientId:targetId,commercialId:targetId,createdAt:failedAt};
+        const historyRef=targetRef.collection("contactHistory").doc(),batch=firestoreDb.batch();
+        batch.set(historyRef,failedLog);batch.set(firestoreDb.collection("admin_contact_logs").doc(historyRef.id),failedLog);
+        const dateKey=new Intl.DateTimeFormat("en-CA",{timeZone:"Africa/Douala",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(failedAt));
+        batch.set(firestoreDb.collection("admin_notification_daily_stats").doc(dateKey),{emailFailed:FieldValue.increment(1),emailFailedManual:FieldValue.increment(1),updatedAt:failedAt},{merge:true});
+        await batch.commit();
+      }else await recordUserCommunication(targetId,{channel:"email",status:"failed",source:"manual",templateId,subject,message,
+        recipient:email,recipientName:String(target.name??"")}).catch(error=>console.error("[affiliate/admin/contact] failure history error:",error));
+      throw sendError;
+    }
+    if(isCommercial){
+      const sentAt=new Date().toISOString(),log={channel:"email",status:"sent",source:"manual",templateId,subject,message,
+        recipient:email,recipientName:String(target.name??""),recipientType:targetType,recipientId:targetId,commercialId:targetId,
+        resendId:sent.id??null,createdAt:sentAt};
+      const historyRef=targetRef.collection("contactHistory").doc(),batch=firestoreDb.batch();
+      batch.set(historyRef,log);batch.set(firestoreDb.collection("admin_contact_logs").doc(historyRef.id),log);
+      const dateKey=new Intl.DateTimeFormat("en-CA",{timeZone:"Africa/Douala",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(sentAt));
+      batch.set(firestoreDb.collection("admin_notification_daily_stats").doc(dateKey),{emailSent:FieldValue.increment(1),emailSentManual:FieldValue.increment(1),updatedAt:sentAt},{merge:true});
+      await batch.commit();
+    }else await recordUserCommunication(targetId,{channel:"email",status:"sent",source:"manual",templateId,subject,message,
+      recipient:email,recipientName:String(target.name??""),providerMessageId:sent.id??null});
     res.json({ ok: true, id: sent.id ?? null, message: "E-mail envoyé avec succès." });
   } catch (err) {
     console.error("[affiliate/admin/contact] error:", err);

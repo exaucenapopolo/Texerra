@@ -397,33 +397,22 @@ router.get("/:id", requireAuth, async (req, res) => {
         if (newlyCompleted) {
           finishOrder(parseInt(order.externalOrderId, 10)).catch(() => {});
 
-          // Alerte push avec le code réellement reçu du fournisseur. Le courriel reste inchangé.
-          try {
-            const pushResult = await sendUserPush(userId, {
-              title: "Votre code SMS est arrivé",
-              body: "Code : " + result.code + " · " + String(order.serviceCode || "Service").toUpperCase() + " · " + String(order.phoneNumber || ""),
-              url: "/dashboard?order=" + encodeURIComponent(orderId),
-              type: "sms_code",
-              tag: "sms-" + orderId,
-              orderId,
-            });
-            if (pushResult.successCount > 0) {
-              await recordUserCommunication(userId, {
-                channel: "push",
-                status: "sent",
-                eventKey: "sms-code-push-" + orderId,
-                templateId: "sms_code",
-                subject: "Votre code SMS est arrivé",
-                message: "Code : " + result.code + " · " + String(order.serviceCode || "Service").toUpperCase() + " · " + String(order.phoneNumber || ""),
-                notificationId: notificationRef.id,
-                orderId,
-                pushSuccessCount: pushResult.successCount,
-                pushFailureCount: pushResult.failureCount,
-              });
+          await recordUserCommunication(userId,{channel:"in_app",status:"sent",source:"automatic",
+            eventKey:"sms-code-in-app-"+orderId,templateId:"sms_code",subject:"Votre code SMS est arrivé",
+            message:"Code : "+result.code+" · "+String(order.serviceCode||"Service").toUpperCase()+" · "+String(order.phoneNumber||""),
+            notificationId:notificationRef.id,orderId}).catch(error=>console.error("[orders] SMS in-app history error:",error));
+          try{
+            const pushResult=await sendUserPush(userId,{title:"Votre code SMS est arrivé",
+              body:"Code : "+result.code+" · "+String(order.serviceCode||"Service").toUpperCase()+" · "+String(order.phoneNumber||""),
+              url:"/dashboard?order="+encodeURIComponent(orderId),type:"sms_code",tag:"sms-"+orderId,orderId,notificationId:notificationRef.id});
+            if(pushResult.successCount>0||pushResult.failureCount>0){
+              await recordUserCommunication(userId,{channel:"push",status:pushResult.successCount>0?"sent":"failed",source:"automatic",
+                eventKey:"sms-code-push-"+orderId,templateId:"sms_code",subject:"Votre code SMS est arrivé",
+                message:"Code : "+result.code+" · "+String(order.serviceCode||"Service").toUpperCase()+" · "+String(order.phoneNumber||""),
+                notificationId:notificationRef.id,orderId,pushSuccessCount:pushResult.successCount,pushFailureCount:pushResult.failureCount,
+                ...(pushResult.receiptKey?{pushReceiptKey:pushResult.receiptKey}:{})});
             }
-          } catch (pushErr) {
-            console.error("[orders] SMS push/history error:", pushErr);
-          }
+          }catch(pushErr){console.error("[orders] SMS push/history error:",pushErr);}
 
           // L'e-mail inclut le vrai code SMS et part après sa réception effective.
           try {

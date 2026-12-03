@@ -5,7 +5,7 @@ import { checkOrder, cancelOrder, finishOrder, GRIZZLY_COUNTRIES } from "../lib/
 import { getCachedPrices, computeSellingPrice, grizzlyIdFromIso } from "../lib/priceCache.js";
 import { SERVICE_REGISTRY } from "../lib/serviceRegistry.js";
 import { sendSmsCodeEmail } from "../lib/mailer.js";
-import { sendUserPush } from "../lib/push-notifications.js";
+import { sendUserPush, pushReceiptDocumentId } from "../lib/push-notifications.js";
 import { recordUserCommunication } from "../lib/user-communication-history.js";
 import { atomicRefundOrder } from "./orders.js";
 import { createCommissionForOrder } from "../lib/affiliate-commission.js";
@@ -85,33 +85,22 @@ router.post("/scheduled/order-poll", async (req: Request, res: Response) => {
         completed++;
         finishOrder(externalOrderId).catch(() => {});
 
-        // Le push est indépendant du courriel : l'échec d'un canal ne bloque pas l'autre.
-        try {
-          const pushResult = await sendUserPush(userId, {
-            title: "Votre code SMS est arrivé",
-            body: "Code : " + result.code + " · " + String(order.serviceCode || "Service").toUpperCase() + " · " + String(order.phoneNumber || ""),
-            url: "/dashboard?order=" + encodeURIComponent(orderId),
-            type: "sms_code",
-            tag: "sms-" + orderId,
-            orderId,
-          });
-          if (pushResult.successCount > 0) {
-            await recordUserCommunication(userId, {
-              channel: "push",
-              status: "sent",
-              eventKey: "sms-code-push-" + orderId,
-              templateId: "sms_code",
-              subject: "Votre code SMS est arrivé",
-              message: "Code : " + result.code + " · " + String(order.serviceCode || "Service").toUpperCase() + " · " + String(order.phoneNumber || ""),
-              notificationId: notificationRef.id,
-              orderId,
-              pushSuccessCount: pushResult.successCount,
-              pushFailureCount: pushResult.failureCount,
-            });
+        await recordUserCommunication(userId,{channel:"in_app",status:"sent",source:"automatic",
+          eventKey:"sms-code-in-app-"+orderId,templateId:"sms_code",subject:"Votre code SMS est arrivé",
+          message:"Code : "+result.code+" · "+String(order.serviceCode||"Service").toUpperCase()+" · "+String(order.phoneNumber||""),
+          notificationId:notificationRef.id,orderId}).catch(error=>console.error("[notifications] SMS in-app history error:",error));
+        try{
+          const pushResult=await sendUserPush(userId,{title:"Votre code SMS est arrivé",
+            body:"Code : "+result.code+" · "+String(order.serviceCode||"Service").toUpperCase()+" · "+String(order.phoneNumber||""),
+            url:"/dashboard?order="+encodeURIComponent(orderId),type:"sms_code",tag:"sms-"+orderId,orderId,notificationId:notificationRef.id});
+          if(pushResult.successCount>0||pushResult.failureCount>0){
+            await recordUserCommunication(userId,{channel:"push",status:pushResult.successCount>0?"sent":"failed",source:"automatic",
+              eventKey:"sms-code-push-"+orderId,templateId:"sms_code",subject:"Votre code SMS est arrivé",
+              message:"Code : "+result.code+" · "+String(order.serviceCode||"Service").toUpperCase()+" · "+String(order.phoneNumber||""),
+              notificationId:notificationRef.id,orderId,pushSuccessCount:pushResult.successCount,pushFailureCount:pushResult.failureCount,
+              ...(pushResult.receiptKey?{pushReceiptKey:pushResult.receiptKey}:{})});
           }
-        } catch (pushErr) {
-          console.error("[notifications] SMS push/history error:", pushErr);
-        }
+        }catch(pushErr){console.error("[notifications] SMS push/history error:",pushErr);}
 
         try {
           const userSnap = await userRef.get();
@@ -331,27 +320,20 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
       recipientName: String(user.name ?? ""), notificationId: notificationRef.id,
     }).catch((error) => console.error("[notifications] Daily in-app history error:", error));
 
-    try {
-      const result = await sendUserPush(userDoc.id, { title, body: message, url: "/order", type: "retention", tag: "retention-" + today });
-      if (result.successCount > 0) {
-        pushSent += result.successCount;
-        await notificationRef.set({ pushSentAt: new Date().toISOString() }, { merge: true });
-        await recordUserCommunication(userDoc.id, {
-          channel: "push", status: "sent", source: "automatic",
-          eventKey: "daily-retention-push-" + today, templateId: "daily_retention",
-          subject: title, message, recipient: String(user.email ?? ""),
-          recipientName: String(user.name ?? ""), notificationId: notificationRef.id,
-          pushSuccessCount: result.successCount, pushFailureCount: result.failureCount,
-        }).catch((error) => console.error("[notifications] Daily push history error:", error));
-      } else if (result.failureCount > 0) {
-        await recordUserCommunication(userDoc.id, {
-          channel: "push", status: "failed", source: "automatic",
-          eventKey: "daily-retention-push-" + today, templateId: "daily_retention",
-          subject: title, message, notificationId: notificationRef.id,
-          pushSuccessCount: 0, pushFailureCount: result.failureCount,
-        }).catch((error) => console.error("[notifications] Daily push failure history error:", error));
+    try{
+      const result=await sendUserPush(userDoc.id,{title,body:message,url:"/order",type:"retention",tag:"retention-"+today,notificationId:notificationRef.id});
+      if(result.successCount>0){pushSent+=result.successCount;await notificationRef.set({pushSentAt:new Date().toISOString()},{merge:true});}
+      if(result.successCount>0||result.failureCount>0){
+        await recordUserCommunication(userDoc.id,{channel:"push",status:result.successCount>0?"sent":"failed",source:"automatic",
+          eventKey:"daily-retention-push-"+today,templateId:"daily_retention",subject:title,message,
+          recipient:String(user.email??""),recipientName:String(user.name??""),notificationId:notificationRef.id,
+          pushSuccessCount:result.successCount,pushFailureCount:result.failureCount,
+          ...(result.receiptKey?{pushReceiptKey:result.receiptKey}:{})})
+          .catch(error=>console.error("[notifications] Daily push history error:",error));
       }
     } catch (error) {
+      console.error("[notifications] Daily push failed:", userDoc.id, error);
+    }    } catch (error) {
       console.error("[notifications] Daily push failed:", userDoc.id, error);
     }
   };
@@ -374,4 +356,28 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
 
   res.json({ ok: true, date: today, candidates: users.size, inAppCreated, pushSent, skipped: skippedCount, errors: errorCount, pricesAvailable: Boolean(prices) });
 });
+/* Accusés de réception push, liés à une clé aléatoire temporaire. */
+router.post("/push-receipt",async(req:Request,res:Response)=>{
+ try{
+  const receiptKey=String(req.body?.receiptKey??""),event=String(req.body?.event??"");
+  if(!/^[a-f0-9]{48}$/.test(receiptKey)||!["received","opened"].includes(event)){res.status(400).json({error:"Accusé de réception invalide."});return;}
+  const ref=firestoreDb.collection("admin_push_receipts").doc(pushReceiptDocumentId(receiptKey)),now=new Date().toISOString();
+  const result=await firestoreDb.runTransaction(async transaction=>{
+   const snap=await transaction.get(ref);if(!snap.exists)return"missing";
+   const data=snap.data()!,expiry=data.expiresAt?.toDate?data.expiresAt.toDate().getTime():0;
+   if(!expiry||expiry<=Date.now())return"expired";
+   const received=data.receivedAt??null,opened=data.openedAt??null,dateKey=String(data.dateKey??"");
+   const rp:Record<string,unknown>={updatedAt:now},lp:Record<string,unknown>={},sp:Record<string,unknown>={updatedAt:now};
+   if(!received){rp.receivedAt=now;lp.pushReceivedAt=now;sp.pushReceived=FieldValue.increment(1);}
+   if(event==="opened"&&!opened){rp.openedAt=now;lp.pushOpenedAt=now;sp.pushOpened=FieldValue.increment(1);}
+   if(Object.keys(rp).length>1)transaction.set(ref,rp,{merge:true});
+   if(data.logId&&Object.keys(lp).length)transaction.set(firestoreDb.collection("admin_contact_logs").doc(String(data.logId)),lp,{merge:true});
+   if(dateKey&&Object.keys(sp).length>1)transaction.set(firestoreDb.collection("admin_notification_daily_stats").doc(dateKey),sp,{merge:true});
+   return"ok";
+  });
+  if(result!=="ok"){res.status(410).json({error:"Accusé expiré ou inconnu."});return;}
+  res.json({ok:true});
+ }catch(error){console.error("[notifications/push-receipt] error:",error);res.status(500).json({error:"Impossible d’enregistrer l’accusé."});}
+});
+
 export default router;

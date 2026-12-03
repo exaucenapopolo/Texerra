@@ -175,19 +175,15 @@ async function notifyTopupStatus(topup: any, status: "completed" | "failed"): Pr
   }).catch((error) => console.error("[topups] In-app status history error:", error));
 
   try {
-    const result = await sendUserPush(userId, {
-      title, body: message, url, type: "topup_status",
-      tag: "topup-" + topupId + "-" + status,
-    });
-    if (result.successCount > 0) {
-      await notificationRef.set({ pushSentAt: new Date().toISOString() }, { merge: true });
-      await recordUserCommunication(userId, {
-        channel: "push", status: "sent", source: "automatic",
-        eventKey: "topup-push-" + topupId + "-" + status,
-        templateId: "topup_" + status, subject: title, message,
-        notificationId: notificationRef.id, topupId,
-        pushSuccessCount: result.successCount, pushFailureCount: result.failureCount,
-      }).catch((error) => console.error("[topups] Push status history error:", error));
+    const result=await sendUserPush(userId,{title,body:message,url,type:"topup_status",
+      tag:"topup-"+topupId+"-"+status,notificationId:notificationRef.id});
+    if(result.successCount>0)await notificationRef.set({pushSentAt:new Date().toISOString()},{merge:true});
+    if(result.successCount>0||result.failureCount>0){
+      await recordUserCommunication(userId,{channel:"push",status:result.successCount>0?"sent":"failed",source:"automatic",
+        eventKey:"topup-push-"+topupId+"-"+status,templateId:"topup_"+status,subject:title,message,
+        notificationId:notificationRef.id,topupId,pushSuccessCount:result.successCount,pushFailureCount:result.failureCount,
+        ...(result.receiptKey?{pushReceiptKey:result.receiptKey}:{})})
+        .catch(error=>console.error("[topups] Push status history error:",error));
     }
   } catch (error) {
     console.error("[topups] Status push failed:", topupId, error);

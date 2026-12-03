@@ -18,6 +18,7 @@ import NotFound from "./pages/not-found";
 import DeveloperPage from "./pages/developer";
 // ➕ NOUVEAU : page admin
 import AdminPage from "./pages/admin";
+import AdminNotificationsPage from "./pages/admin/Notifications";
 // ➕ NOUVEAU : pages légales
 import MentionsLegales from "./pages/mentions-legales";
 import ConditionsUtilisation from "./pages/conditions-utilisation";
@@ -930,6 +931,11 @@ function AppRoutes() {
             <Layout>
               <Partners />
             </Layout>
+          </Route>
+
+          {/* Centre des notifications : route privée, déclarée avant /admin. */}
+          <Route path="/admin/notifications">
+            <AdminRoute component={AdminNotificationsPage} />
           </Route>
 
           {/* ➕ NOUVEAU : route admin (hors Layout public) */}

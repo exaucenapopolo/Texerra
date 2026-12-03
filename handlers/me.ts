@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { FieldValue } from "firebase-admin/firestore";
 import { pushTokenDocumentId } from "../lib/push-notifications.js";
 import { firestoreDb, getAdminAuth } from "../lib/firebase-admin.js";
 import { requireAuth } from "../lib/requireAuth.js";
@@ -427,8 +428,16 @@ router.patch("/notifications/:id/read", requireAuth, async (req, res) => {
       res.status(404).json({ error: "Notification introuvable" });
       return;
     }
-    if (snap.data()?.read !== true) {
-      await ref.update({ read: true, readAt: new Date().toISOString() });
+    if(snap.data()?.read!==true){
+      const now=new Date().toISOString(),data=snap.data()!;
+      const ids=Array.isArray(data.communicationLogIds)?[...new Set(data.communicationLogIds.map((v:unknown)=>String(v)).filter(Boolean))].slice(0,20):[];
+      const batch=firestoreDb.batch();batch.update(ref,{read:true,readAt:now});
+      if(ids.length){
+        const dateKey=new Intl.DateTimeFormat("en-CA",{timeZone:"Africa/Douala",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(now));
+        batch.set(firestoreDb.collection("admin_notification_daily_stats").doc(dateKey),{inAppRead:FieldValue.increment(1),updatedAt:now},{merge:true});
+        ids.forEach((id:string)=>batch.set(firestoreDb.collection("admin_contact_logs").doc(id),{inAppReadAt:now,inAppRead:true},{merge:true}));
+      }
+      await batch.commit();
     }
     res.json({ ok: true });
   } catch (err) {

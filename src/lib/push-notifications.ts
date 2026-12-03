@@ -22,6 +22,12 @@ async function getSupportedMessaging() {
   return getMessaging(app);
 }
 
+async function reportPushReceipt(receiptKey:unknown,event:"received"|"opened"):Promise<void>{
+ const key=String(receiptKey??"");if(!/^[a-f0-9]{48}$/.test(key))return;
+ try{await fetch("/api/notifications/push-receipt",{method:"POST",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({receiptKey:key,event}),keepalive:true});}catch{/* Le suivi ne bloque pas l'interface. */}
+}
+
 export async function listenForForegroundPush(): Promise<() => void> {
   if (typeof window === "undefined" || !("Notification" in window) || Notification.permission !== "granted") {
     return () => undefined;
@@ -31,11 +37,13 @@ export async function listenForForegroundPush(): Promise<() => void> {
     foregroundUnsubscribe?.();
     foregroundUnsubscribe = onMessage(messaging, (payload) => {
       const data = payload.data ?? {};
+      void reportPushReceipt(data.receiptKey,"received");
       toast(data.title || "Texerra SMS", {
         description: data.body || "Une nouvelle notification est disponible.",
         action: {
           label: "Ouvrir",
           onClick: () => {
+            void reportPushReceipt(data.receiptKey,"opened");
             try {
               const target = new URL(String(data.url || "/dashboard"), window.location.origin);
               if (target.origin !== window.location.origin) return;

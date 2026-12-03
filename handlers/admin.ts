@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { firestoreDb, getAdminAuth } from "../lib/firebase-admin.js";
 import { requireAdmin } from "../lib/requireAuth.js";
-import { FieldValue, Timestamp } from "firebase-admin/firestore";
+import { FieldPath, FieldValue, Timestamp } from "firebase-admin/firestore";
 import { sendAdminContactEmail } from "../lib/mailer.js";
 import { sendUserPush } from "../lib/push-notifications.js";
 import { recordUserCommunication } from "../lib/user-communication-history.js";
@@ -1398,26 +1398,21 @@ router.post("/contact/email", requireAdmin, async (req: Request, res: Response) 
       return;
     }
 
-    const sent = await sendAdminContactEmail({
-      to: email,
-      name: String(user.name ?? "cher client"),
-      subject,
-      message,
-      dashboardUrl: templateId === "api_reseller_invitation" ? "https://www.texerra.site/developers" : undefined,
-    });
-    const now = new Date().toISOString();
-    const log = {
-      channel: "email", status: "sent", source: "manual", templateId, subject, message,
-      recipient: email, recipientName: String(user.name ?? ""), resendId: sent.id ?? null,
-      duplicateOverride: Boolean(duplicate && req.body?.allowDuplicate === true),
-      createdAt: now,
-    };
-    const batch = firestoreDb.batch();
-    const historyRef = userRef.collection("contactHistory").doc();
-    batch.set(historyRef, log);
-    const globalRef = firestoreDb.collection("admin_contact_logs").doc(historyRef.id);
-    batch.set(globalRef, { ...log, userId });
-    await batch.commit();
+    let sent: Awaited<ReturnType<typeof sendAdminContactEmail>>;
+    try{
+      sent=await sendAdminContactEmail({
+        to:email,name:String(user.name??"cher client"),subject,message,
+        dashboardUrl:templateId==="api_reseller_invitation"?"https://www.texerra.site/developers":undefined,
+      });
+    }catch(sendError){
+      await recordUserCommunication(userId,{channel:"email",status:"failed",source:"manual",templateId,subject,message,
+        recipient:email,recipientName:String(user.name??"")}).catch(error=>console.error("Admin email failure history error:",error));
+      throw sendError;
+    }
+    const now=new Date().toISOString();
+    await recordUserCommunication(userId,{channel:"email",status:"sent",source:"manual",templateId,subject,message,
+      recipient:email,recipientName:String(user.name??""),providerMessageId:sent.id??null,
+      duplicateOverride:Boolean(duplicate&&req.body?.allowDuplicate===true),createdAt:now});
 
     if (templateId === "api_reseller_invitation") {
       try {
@@ -1448,83 +1443,37 @@ router.post("/contact/email", requireAdmin, async (req: Request, res: Response) 
 });
 
 /* Envoi d’une notification push personnalisée depuis la fiche utilisateur. */
-router.post("/contact/push", requireAdmin, async (req: Request, res: Response) => {
-  try {
-    const userId = String(req.body?.userId ?? "");
-    const title = String(req.body?.title ?? "").trim().slice(0, 120);
-    const message = String(req.body?.message ?? "").trim().slice(0, 500);
-    const templateId = String(req.body?.templateId ?? "custom").slice(0, 80);
-    if (!userId || !title || !message) {
-      res.status(400).json({ error: "Utilisateur, titre et message obligatoires." });
-      return;
-    }
-    const userRef = firestoreDb.collection("users").doc(userId);
-    const userSnap = await userRef.get();
-    if (!userSnap.exists) {
-      res.status(404).json({ error: "Utilisateur introuvable." });
-      return;
-    }
-    const user = userSnap.data()!;
-    const isApiResellerInvitation = templateId === "api_reseller_invitation";
-    const sent = await sendUserPush(userId, {
-      title,
-      body: message,
-      url: isApiResellerInvitation ? "/developers" : "/dashboard",
-      type: isApiResellerInvitation ? "api_reseller_invitation" : "admin_message",
-      tag: "admin-" + Date.now(),
-    });
-    if (!sent.successCount) {
-      res.status(409).json({ error: "Aucun appareil autorisé n’est actuellement disponible pour cet utilisateur." });
-      return;
-    }
-    const now = new Date().toISOString();
-    const notificationRef = userRef.collection("notifications").doc();
-    const historyRef = userRef.collection("contactHistory").doc();
-    const log = {
-      channel: "push", status: "sent", source: "manual", templateId, subject: title, message,
-      recipient: user.email ?? "", recipientName: String(user.name ?? ""),
-      pushSuccessCount: sent.successCount, notificationId: notificationRef.id, createdAt: now,
-    };
-    const batch = firestoreDb.batch();
-    batch.set(notificationRef, {
-      id: notificationRef.id,
-      type: isApiResellerInvitation ? "api_reseller_invitation" : "admin_message",
-      title,
-      message,
-      url: isApiResellerInvitation ? "/developers" : "/dashboard",
-      read: false,
-      createdAt: now,
-    });
-    batch.set(historyRef, log);
-    batch.set(firestoreDb.collection("admin_contact_logs").doc(historyRef.id), { ...log, userId });
-    await batch.commit();
-
-    if (isApiResellerInvitation) {
-      try {
-        await firestoreDb.collection("api_reseller_invitations").add({
-          recipientUserId: userId,
-          email: String(user.email ?? ""),
-          name: String(user.name ?? ""),
-          channel: "push",
-          templateId,
-          subject: title,
-          status: "sent",
-          createdAt: now,
-          lastSentAt: now,
-          pushSuccessCount: sent.successCount,
-          invitedBy: String((req as any).userId ?? ""),
-          source: "admin_user_contact",
-        });
-      } catch (invitationLogError) {
-        console.error("API reseller push invitation log failed:", invitationLogError);
-      }
-    }
-
-    res.json({ ok: true, successCount: sent.successCount, message: "Notification envoyée." });
-  } catch (err) {
-    console.error("Admin push send error:", err);
-    res.status(502).json({ error: err instanceof Error ? err.message : "Échec de l’envoi de la notification." });
+router.post("/contact/push",requireAdmin,async(req:Request,res:Response)=>{
+ try{
+  const userId=String(req.body?.userId??""),title=String(req.body?.title??"").trim().slice(0,120);
+  const message=String(req.body?.message??"").trim().slice(0,500),templateId=String(req.body?.templateId??"custom").slice(0,80);
+  if(!userId||!title||!message){res.status(400).json({error:"Utilisateur, titre et message obligatoires."});return;}
+  const userRef=firestoreDb.collection("users").doc(userId),userSnap=await userRef.get();
+  if(!userSnap.exists){res.status(404).json({error:"Utilisateur introuvable."});return;}
+  const user=userSnap.data()!,isApiResellerInvitation=templateId==="api_reseller_invitation",now=new Date().toISOString();
+  const notificationRef=userRef.collection("notifications").doc();
+  await notificationRef.set({id:notificationRef.id,type:isApiResellerInvitation?"api_reseller_invitation":"admin_message",
+    title,message,url:isApiResellerInvitation?"/developers":"/dashboard",read:false,source:"manual",createdAt:now});
+  let sent:{successCount:number;failureCount:number;receiptKey?:string}={successCount:0,failureCount:0};
+  try{sent=await sendUserPush(userId,{title,body:message,url:isApiResellerInvitation?"/developers":"/dashboard",
+    type:isApiResellerInvitation?"api_reseller_invitation":"admin_message",tag:"admin-"+Date.now(),notificationId:notificationRef.id});}
+  catch(error){sent.failureCount=1;console.error("Admin push send error:",error);}
+  await recordUserCommunication(userId,{channel:"in_app",status:"sent",source:"manual",templateId:"admin_in_app",
+    subject:title,message,recipient:String(user.email??""),recipientName:String(user.name??""),notificationId:notificationRef.id,createdAt:now});
+  await recordUserCommunication(userId,{channel:"push",status:sent.successCount>0?"sent":"failed",source:"manual",templateId,
+    subject:title,message,recipient:String(user.email??""),recipientName:String(user.name??""),notificationId:notificationRef.id,
+    pushSuccessCount:sent.successCount,pushFailureCount:sent.failureCount,
+    ...(sent.receiptKey?{pushReceiptKey:sent.receiptKey}:{}),createdAt:now});
+  if(isApiResellerInvitation&&sent.successCount>0){
+   try{await firestoreDb.collection("api_reseller_invitations").add({recipientUserId:userId,email:String(user.email??""),
+    name:String(user.name??""),channel:"push",templateId,subject:title,status:"sent",createdAt:now,lastSentAt:now,
+    pushSuccessCount:sent.successCount,invitedBy:String((req as any).userId??""),source:"admin_user_contact"});}
+   catch(error){console.error("API reseller push invitation log failed:",error);}
   }
+  res.json({ok:true,successCount:sent.successCount,failureCount:sent.failureCount,inAppCreated:true,
+    pushAcceptedByFirebase:sent.successCount>0,
+    message:sent.successCount>0?"Notification enregistrée et push accepté.":"Notification enregistrée dans l’application ; aucun appareil n’a accepté le push."});
+ }catch(err){console.error("Admin push send error:",err);res.status(500).json({error:err instanceof Error?err.message:"Échec de l’enregistrement de la notification."});}
 });
 
 /* Journalise une prise de contact WhatsApp (ou une tentative manuelle). */
@@ -1538,7 +1487,7 @@ router.post("/contact/log", requireAdmin, async (req: Request, res: Response) =>
     const userRef = firestoreDb.collection("users").doc(userId);
     const userSnap = await userRef.get();
     if (!userSnap.exists) { res.status(404).json({ error: "Utilisateur introuvable." }); return; }
-    const log = { source: "manual", channel, status: channel === "whatsapp" ? "opened" : channel === "push" ? "sent" : "initiated", templateId, subject, recipient: userSnap.data()?.email ?? "", createdAt: new Date().toISOString() };
+    const log = { source: "manual", channel, status: channel === "whatsapp" ? "opened" : "initiated", templateId, subject, recipient: userSnap.data()?.email ?? "", createdAt: new Date().toISOString() };
     const historyRef = userRef.collection("contactHistory").doc();
     const batch = firestoreDb.batch();
     batch.set(historyRef, log);
@@ -1552,34 +1501,18 @@ router.post("/contact/log", requireAdmin, async (req: Request, res: Response) =>
 });
 
 /* Notification interne de l'application, envoyée par l'administration. */
-router.post("/notifications", requireAdmin, async (req: Request, res: Response) => {
-  try {
-    const userId = String(req.body?.userId ?? "");
-    const title = String(req.body?.title ?? "").trim().slice(0, 120);
-    const message = String(req.body?.message ?? "").trim().slice(0, 1500);
-    if (!userId || !title || !message) { res.status(400).json({ error: "Utilisateur, titre et message obligatoires." }); return; }
-    const userRef = firestoreDb.collection("users").doc(userId);
-    const userSnap = await userRef.get();
-    if (!userSnap.exists) { res.status(404).json({ error: "Utilisateur introuvable." }); return; }
-    const now = new Date().toISOString();
-    const notificationRef = userRef.collection("notifications").doc();
-    const historyRef = userRef.collection("contactHistory").doc();
-    const user = userSnap.data()!;
-    const log = {
-      channel: "in_app", status: "sent", source: "manual", templateId: "admin_in_app",
-      subject: title, message, recipient: user.email ?? "", recipientName: String(user.name ?? ""),
-      notificationId: notificationRef.id, createdAt: now,
-    };
-    const batch = firestoreDb.batch();
-    batch.set(notificationRef, { id: notificationRef.id, type: "admin_message", title, message, read: false, createdAt: now });
-    batch.set(historyRef, log);
-    batch.set(firestoreDb.collection("admin_contact_logs").doc(historyRef.id), { ...log, userId });
-    await batch.commit();
-    res.json({ ok: true, id: notificationRef.id });
-  } catch (err) {
-    console.error("Admin notification error:", err);
-    res.status(500).json({ error: "Impossible d'envoyer la notification." });
-  }
+router.post("/notifications",requireAdmin,async(req:Request,res:Response)=>{
+ try{
+  const userId=String(req.body?.userId??""),title=String(req.body?.title??"").trim().slice(0,120),message=String(req.body?.message??"").trim().slice(0,1500);
+  if(!userId||!title||!message){res.status(400).json({error:"Utilisateur, titre et message obligatoires."});return;}
+  const userRef=firestoreDb.collection("users").doc(userId),userSnap=await userRef.get();
+  if(!userSnap.exists){res.status(404).json({error:"Utilisateur introuvable."});return;}
+  const user=userSnap.data()!,now=new Date().toISOString(),notificationRef=userRef.collection("notifications").doc();
+  await notificationRef.set({id:notificationRef.id,type:"admin_message",title,message,read:false,source:"manual",createdAt:now});
+  await recordUserCommunication(userId,{channel:"in_app",status:"sent",source:"manual",templateId:"admin_in_app",
+    subject:title,message,recipient:String(user.email??""),recipientName:String(user.name??""),notificationId:notificationRef.id,createdAt:now});
+  res.json({ok:true,id:notificationRef.id});
+ }catch(err){console.error("Admin notification error:",err);res.status(500).json({error:"Impossible d'envoyer la notification."});}
 });
 
 /* Marque uniquement les profils réellement exportés. */
@@ -2294,5 +2227,57 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
 });
 
 
+
+/* Centre des notifications : agrégats pré-calculés et journal paginé. */
+router.get("/notifications/summary",requireAdmin,async(req:Request,res:Response)=>{
+ try{
+  const date=String(req.query.date??"");
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(new Date(date+"T12:00:00+01:00").getTime())){res.status(400).json({error:"Date invalide."});return;}
+  const snap=await firestoreDb.collection("admin_notification_daily_stats").doc(date).get(),raw=snap.exists?snap.data()!:{};
+  res.json({date,hasData:snap.exists,
+   pushSent:Number(raw.pushSent??0),pushFailed:Number(raw.pushFailed??0),pushSentAutomatic:Number(raw.pushSentAutomatic??0),pushSentManual:Number(raw.pushSentManual??0),
+   pushFailedAutomatic:Number(raw.pushFailedAutomatic??0),pushFailedManual:Number(raw.pushFailedManual??0),pushAcceptedDevices:Number(raw.pushAcceptedDevices??0),
+   pushFailedDevices:Number(raw.pushFailedDevices??0),pushReceived:Number(raw.pushReceived??0),pushOpened:Number(raw.pushOpened??0),
+   emailSent:Number(raw.emailSent??0),emailFailed:Number(raw.emailFailed??0),emailSentAutomatic:Number(raw.emailSentAutomatic??0),emailSentManual:Number(raw.emailSentManual??0),
+   emailFailedAutomatic:Number(raw.emailFailedAutomatic??0),emailFailedManual:Number(raw.emailFailedManual??0),
+   inAppSent:Number(raw.inAppSent??0),inAppFailed:Number(raw.inAppFailed??0),inAppSentAutomatic:Number(raw.inAppSentAutomatic??0),
+   inAppSentManual:Number(raw.inAppSentManual??0),inAppRead:Number(raw.inAppRead??0),updatedAt:raw.updatedAt??null});
+ }catch(error){console.error("Admin notification summary error:",error);res.status(500).json({error:"Impossible de récupérer les statistiques."});}
+});
+router.get("/notifications/logs",requireAdmin,async(req:Request,res:Response)=>{
+ try{
+  const date=String(req.query.date??""),channel=String(req.query.channel??"all"),source=String(req.query.source??"all");
+  const pageSize=Math.min(Math.max(Number(req.query.limit??25)||25,1),50);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(new Date(date+"T12:00:00+01:00").getTime())){res.status(400).json({error:"Date invalide."});return;}
+  if(!["all","notifications","push","in_app","email"].includes(channel)){res.status(400).json({error:"Canal invalide."});return;}
+  if(!["all","automatic","manual"].includes(source)){res.status(400).json({error:"Origine invalide."});return;}
+  const start=new Date(date+"T00:00:00+01:00").toISOString(),end=new Date(new Date(date+"T00:00:00+01:00").getTime()+86400000).toISOString();
+  let query=firestoreDb.collection("admin_contact_logs").where("createdAt",">=",start).where("createdAt","<",end);
+  if(["email","push","in_app"].includes(channel))query=query.where("channel","==",channel);
+  else if(channel==="notifications")query=query.where("channel","in",["push","in_app"]);
+  else query=query.where("channel","in",["push","in_app","email"]);
+  if(source!=="all")query=query.where("source","==",source);
+  query=query.orderBy("createdAt","desc").orderBy(FieldPath.documentId(),"desc");
+  const cursorRaw=String(req.query.cursor??"");
+  if(cursorRaw){
+   let cursor:{createdAt?:string;id?:string};
+   try{cursor=JSON.parse(Buffer.from(cursorRaw,"base64url").toString("utf8"));}
+   catch{res.status(400).json({error:"Curseur invalide."});return;}
+   if(!cursor.createdAt||!cursor.id){res.status(400).json({error:"Curseur incomplet."});return;}
+   query=query.startAfter(cursor.createdAt,cursor.id);
+  }
+  const snap=await query.limit(pageSize+1).get(),hasMore=snap.docs.length>pageSize,docs=snap.docs.slice(0,pageSize);
+  const logs=docs.map(doc=>{const item=doc.data();return{
+   id:doc.id,userId:item.userId??null,commercialId:item.commercialId??null,recipientType:item.recipientType??null,
+   channel:item.channel??"unknown",status:item.status??"unknown",source:item.source??"unknown",templateId:item.templateId??null,
+   subject:item.subject??"",message:item.message??"",recipient:item.recipient??"",recipientName:item.recipientName??"",
+   createdAt:item.createdAt??null,notificationId:item.notificationId??null,pushSuccessCount:Number(item.pushSuccessCount??0),
+   pushFailureCount:Number(item.pushFailureCount??0),pushReceivedAt:item.pushReceivedAt??null,pushOpenedAt:item.pushOpenedAt??null,
+   inAppReadAt:item.inAppReadAt??null,resendId:item.resendId??null,
+  };});
+  const last=docs[docs.length-1],nextCursor=hasMore&&last?Buffer.from(JSON.stringify({createdAt:last.data().createdAt,id:last.id})).toString("base64url"):null;
+  res.json({date,logs,hasMore,nextCursor,pageSize});
+ }catch(error){console.error("Admin notification logs error:",error);res.status(500).json({error:"Impossible de récupérer le journal."});}
+});
 
 export default router;

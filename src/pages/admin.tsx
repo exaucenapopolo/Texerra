@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { Bell } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../lib/auth-context";
 import { downloadAdminFullDataPdf } from "../lib/admin-report";
@@ -1277,6 +1278,9 @@ export default function AdminPage() {
             <h1 className="text-2xl md:text-3xl font-bold">
               Tableau de bord administrateur
             </h1>
+            <a href="/admin/notifications" className="mt-2 inline-flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-1.5 text-sm font-semibold text-primary hover:bg-primary/10">
+              <Bell className="h-4 w-4" /> Centre des notifications
+            </a>
             <p className="text-sm text-muted-foreground mt-1">
               Période : <span className="font-medium text-foreground">{start}</span> →{" "}
               <span className="font-medium text-foreground">{end}</span>
