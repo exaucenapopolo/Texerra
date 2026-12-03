@@ -320,17 +320,30 @@ router.get("/:id", requireAuth, async (req, res) => {
 
   const expiresAtDate = new Date(order.expiresAt);
 
-  if (order.status === "active" && order.expiresAt && new Date() > expiresAtDate) {
-    if (order.externalOrderId) {
-      cancelOrder(parseInt(order.externalOrderId, 10)).catch(() => {});
+  if (order.status === "active" && order.expiresAt && new Date() > expiresAtDate && order.externalOrderId) {
+    let providerReleaseConfirmed = false;
+    try {
+      const providerStatus = await checkOrder(parseInt(order.externalOrderId, 10));
+      if (providerStatus.status === "cancelled") {
+        providerReleaseConfirmed = true;
+      } else if (providerStatus.status === "waiting") {
+        await cancelOrder(parseInt(order.externalOrderId, 10));
+        providerReleaseConfirmed = true;
+      }
+      // Si le SMS est déjà reçu, on laisse le bloc suivant enregistrer le code :
+      // une commande terminée ne doit jamais être remboursée comme expirée.
+    } catch (cancelError) {
+      console.error("[orders] Expired activation cancellation not confirmed; refund withheld:", cancelError);
     }
-    if (order.price && order.userId) {
-      await atomicRefundOrder(orderId, order.userId, parseFloat(order.price), "expired");
+
+    if (providerReleaseConfirmed) {
+      const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
+      if (refund > 0) await atomicRefundOrder(orderId, userId, refund, "expired");
+      const freshDoc = await orderRef.get();
+      const freshData = freshDoc.data()!;
+      res.json({ ...freshData, price: freshData.price ? parseFloat(freshData.price) : null });
+      return;
     }
-    const freshDoc = await orderRef.get();
-    const freshData = freshDoc.data()!;
-    res.json({ ...freshData, price: freshData.price ? parseFloat(freshData.price) : null });
-    return;
   }
 
   if (order.status === "active" && order.externalOrderId && !order.smsCode) {
@@ -513,65 +526,72 @@ router.get("/:id", requireAuth, async (req, res) => {
 router.post("/:id/cancel", requireAuth, async (req, res) => {
   const userId = (req as any).userId as string;
   const orderId = String(req.params.id);
-
   const orderRef = firestoreDb.collection("orders").doc(orderId);
-  const orderDoc = await orderRef.get();
 
-  if (!orderDoc.exists) {
-    res.status(404).json({ error: "Commande introuvable" });
-    return;
-  }
+  try {
+    const orderDoc = await orderRef.get();
+    if (!orderDoc.exists) {
+      res.status(404).json({ error: "Commande introuvable" });
+      return;
+    }
 
-  const order = orderDoc.data()!;
-  if (order.userId !== userId) {
-    res.status(403).json({ error: "Accès refusé" });
-    return;
-  }
+    const order = orderDoc.data()!;
+    if (order.userId !== userId) {
+      res.status(403).json({ error: "Accès refusé" });
+      return;
+    }
 
-  if (order.externalOrderId) {
-    cancelOrder(parseInt(order.externalOrderId, 10)).catch(() => {});
-  }
-
-  if (order.price && order.userId) {
-    const refunded = await atomicRefundOrder(
-      orderId,
-      order.userId,
-      parseFloat(order.price),
-      "cancelled"
-    );
-    if (!refunded) {
+    if (order.status !== "active" && order.status !== "pending_payment") {
       res.json({ ...order, price: order.price ? parseFloat(order.price) : null });
       return;
     }
+
+    const externalOrderId = order.externalOrderId ? Number.parseInt(String(order.externalOrderId), 10) : null;
+    if (order.status === "active" && (!externalOrderId || !Number.isSafeInteger(externalOrderId))) {
+      res.status(409).json({ error: "La référence fournisseur est absente. Aucun remboursement automatique n'a été effectué ; contactez le support." });
+      return;
+    }
+
+    if (externalOrderId) {
+      try {
+        const providerStatus = await checkOrder(externalOrderId);
+        if (providerStatus.status === "received" && providerStatus.code) {
+          res.status(409).json({ error: "Le SMS est déjà arrivé. Actualisez la commande pour récupérer le code ; aucun remboursement n'a été effectué." });
+          return;
+        }
+        if (providerStatus.status !== "cancelled") {
+          await cancelOrder(externalOrderId);
+        }
+      } catch (cancelError) {
+        console.error("[orders] Provider cancellation not confirmed; refund withheld:", cancelError);
+        res.status(503).json({ error: "Le fournisseur n'a pas confirmé l'annulation. Votre solde n'a pas été recrédité ; réessayez ou contactez le support." });
+        return;
+      }
+    }
+
+    const refundAmount = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
+    const refunded = await atomicRefundOrder(orderId, userId, Number.isFinite(refundAmount) ? refundAmount : 0, "cancelled");
+    if (!refunded) {
+      const latestDoc = await orderRef.get();
+      const latestData = latestDoc.data() ?? order;
+      res.json({ ...latestData, price: latestData.price ? parseFloat(latestData.price) : null });
+      return;
+    }
+
     const freshDoc = await orderRef.get();
     const freshData = freshDoc.data()!;
     res.json({ ...freshData, price: freshData.price ? parseFloat(freshData.price) : null });
 
     const userDoc = await firestoreDb.collection("users").doc(userId).get();
-    const u = userDoc.data();
-    if (u?.email) {
+    const user = userDoc.data();
+    if (user?.email) {
       await sendCancellationEmailWithHistory(
-        userId, u, order, orderId, order.price ? parseFloat(order.price) : null
+        userId, user, order, orderId, Number.isFinite(refundAmount) && refundAmount > 0 ? refundAmount : null
       );
     }
-    return;
-  }
-
-  await orderRef.update({
-    status: "cancelled",
-    updatedAt: new Date().toISOString(),
-  });
-
-  const updatedDoc = await orderRef.get();
-  const updatedData = updatedDoc.data()!;
-  res.json({ ...updatedData, price: updatedData.price ? parseFloat(updatedData.price) : null });
-
-  const userDoc2 = await firestoreDb.collection("users").doc(userId).get();
-  const u2 = userDoc2.data();
-  if (u2?.email) {
-    await sendCancellationEmailWithHistory(
-      userId, u2, order, orderId, null
-    );
+  } catch (error) {
+    console.error("[orders] Cancellation request failed:", error);
+    res.status(500).json({ error: "Impossible de traiter l’annulation de cette commande." });
   }
 });
 
