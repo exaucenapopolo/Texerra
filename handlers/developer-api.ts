@@ -1,0 +1,728 @@
+import { Router, type Request, type Response, type NextFunction } from "express";
+import { FieldValue } from "firebase-admin/firestore";
+import { createHash, randomBytes } from "node:crypto";
+import { z } from "zod";
+import { firestoreDb } from "../lib/firebase-admin.js";
+import { requireAuth } from "../lib/requireAuth.js";
+import { getCachedPrices, sellingPrice, grizzlyIdFromIso } from "../lib/priceCache.js";
+import {
+  GRIZZLY_COUNTRIES,
+  buyNumber,
+  checkOrder,
+  cancelOrder,
+  finishOrder,
+} from "../lib/grizzlysms.js";
+import { getEnabledServices } from "../lib/serviceRegistry.js";
+import { atomicRefundOrder } from "./orders.js";
+import { createCommissionForOrder } from "../lib/affiliate-commission.js";
+
+const API_KEY_PREFIX = "tx_live_";
+const API_RATE_LIMIT_PER_MINUTE = 120;
+const USD_TO_EUR = 0.92;
+const MARGIN_RATIO = 3;
+const developerRouter = Router();
+const apiV1Router = Router();
+
+function sha256(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function apiError(res: Response, status: number, code: string, message: string) {
+  return res.status(status).json({ ok: false, error: { code, message } });
+}
+
+function getApiKeyFromRequest(req: Request): string {
+  const authorization = String(req.headers.authorization ?? "");
+  const bearer = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  const alternate = String(req.headers["x-texerra-key"] ?? "").trim();
+  return bearer || alternate;
+}
+
+async function requireApiKey(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const secret = getApiKeyFromRequest(req);
+  if (!secret.startsWith(API_KEY_PREFIX) || secret.length < 40 || secret.length > 100) {
+    apiError(res, 401, "invalid_api_key", "Clé API absente ou invalide.");
+    return;
+  }
+
+  const keyHash = sha256(secret);
+  const keyRef = firestoreDb.collection("api_keys").doc(keyHash);
+  try {
+    let ownerId = "";
+    await firestoreDb.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(keyRef);
+      if (!snapshot.exists) throw new Error("invalid_api_key");
+      const keyData = snapshot.data() ?? {};
+      if (keyData.revokedAt || !keyData.userId) throw new Error("invalid_api_key");
+
+      const currentWindow = Math.floor(Date.now() / 60_000);
+      const previousWindow = Number(keyData.rateWindow ?? 0);
+      const previousCount = previousWindow === currentWindow ? Number(keyData.rateCount ?? 0) : 0;
+      if (previousCount >= API_RATE_LIMIT_PER_MINUTE) throw new Error("api_rate_limit");
+
+      ownerId = String(keyData.userId);
+      transaction.update(keyRef, {
+        lastUsedAt: new Date().toISOString(),
+        rateWindow: currentWindow,
+        rateCount: previousCount + 1,
+      });
+    });
+
+    (req as any).userId = ownerId;
+    (req as any).apiKeyId = keyHash;
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  } catch (error) {
+    const code = error instanceof Error ? error.message : "";
+    if (code === "api_rate_limit") {
+      res.setHeader("Retry-After", "60");
+      apiError(res, 429, "rate_limit_exceeded", "Limite de 120 requêtes par minute atteinte. Réessayez dans une minute.");
+      return;
+    }
+    if (code === "invalid_api_key") {
+      apiError(res, 401, "invalid_api_key", "Clé API invalide ou révoquée.");
+      return;
+    }
+    console.error("[developer-api] key validation failed:", error);
+    apiError(res, 503, "authentication_unavailable", "Authentification temporairement indisponible.");
+  }
+}
+
+/* Gestion des clés : les secrets ne sont jamais stockés en clair. */
+developerRouter.get("/key", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as any).userId as string;
+    const userSnapshot = await firestoreDb.collection("users").doc(userId).get();
+    const keyHash = String(userSnapshot.data()?.apiKeyHash ?? "");
+    if (!keyHash) {
+      res.json({ ok: true, data: { active: false } });
+      return;
+    }
+
+    const keySnapshot = await firestoreDb.collection("api_keys").doc(keyHash).get();
+    const keyData = keySnapshot.data() ?? {};
+    const active = keySnapshot.exists && !keyData.revokedAt;
+    res.json({
+      ok: true,
+      data: active ? {
+        active: true,
+        prefix: String(keyData.keyPrefix ?? userSnapshot.data()?.apiKeyPrefix ?? ""),
+        createdAt: keyData.createdAt ?? null,
+        lastUsedAt: keyData.lastUsedAt ?? null,
+      } : { active: false },
+    });
+  } catch (error) {
+    console.error("[developer-api] key status failed:", error);
+    apiError(res, 500, "key_status_failed", "Impossible de récupérer l’état de votre clé API.");
+  }
+});
+
+developerRouter.post("/key", requireAuth, async (req, res) => {
+  const userId = (req as any).userId as string;
+  const secret = API_KEY_PREFIX + randomBytes(32).toString("base64url");
+  const keyHash = sha256(secret);
+  const keyPrefix = secret.slice(0, 16);
+  const now = new Date().toISOString();
+  const userRef = firestoreDb.collection("users").doc(userId);
+  const keyRef = firestoreDb.collection("api_keys").doc(keyHash);
+
+  try {
+    await firestoreDb.runTransaction(async (transaction) => {
+      const userSnapshot = await transaction.get(userRef);
+      if (!userSnapshot.exists) throw new Error("user_not_found");
+
+      const previousHash = String(userSnapshot.data()?.apiKeyHash ?? "");
+      let previousRef: any = null;
+      let previousSnapshot: any = null;
+      if (previousHash) {
+        previousRef = firestoreDb.collection("api_keys").doc(previousHash);
+        previousSnapshot = await transaction.get(previousRef);
+      }
+
+      if (previousRef && previousSnapshot?.exists && !previousSnapshot.data()?.revokedAt) {
+        transaction.update(previousRef, { revokedAt: now, updatedAt: now });
+      }
+      transaction.set(keyRef, {
+        userId,
+        keyPrefix,
+        createdAt: now,
+        lastUsedAt: null,
+        revokedAt: null,
+        rateWindow: 0,
+        rateCount: 0,
+      });
+      transaction.set(userRef, {
+        apiKeyHash: keyHash,
+        apiKeyPrefix: keyPrefix,
+        apiKeyCreatedAt: now,
+        updatedAt: now,
+      }, { merge: true });
+    });
+
+    res.status(201).json({
+      ok: true,
+      data: {
+        key: secret,
+        prefix: keyPrefix,
+        createdAt: now,
+        message: "Copiez cette clé maintenant : elle ne sera plus affichée intégralement.",
+      },
+    });
+  } catch (error) {
+    console.error("[developer-api] key creation failed:", error);
+    apiError(res, 500, "key_creation_failed", "Impossible de créer votre clé API pour le moment.");
+  }
+});
+
+developerRouter.delete("/key", requireAuth, async (req, res) => {
+  const userId = (req as any).userId as string;
+  const userRef = firestoreDb.collection("users").doc(userId);
+  const now = new Date().toISOString();
+
+  try {
+    await firestoreDb.runTransaction(async (transaction) => {
+      const userSnapshot = await transaction.get(userRef);
+      if (!userSnapshot.exists) return;
+      const keyHash = String(userSnapshot.data()?.apiKeyHash ?? "");
+      let keyRef: any = null;
+      let keySnapshot: any = null;
+      if (keyHash) {
+        keyRef = firestoreDb.collection("api_keys").doc(keyHash);
+        keySnapshot = await transaction.get(keyRef);
+      }
+      if (keyRef && keySnapshot?.exists) {
+        transaction.update(keyRef, { revokedAt: now, updatedAt: now });
+      }
+      transaction.set(userRef, {
+        apiKeyHash: FieldValue.delete(),
+        apiKeyPrefix: FieldValue.delete(),
+        apiKeyCreatedAt: FieldValue.delete(),
+        updatedAt: now,
+      }, { merge: true });
+    });
+    res.json({ ok: true, data: { revoked: true } });
+  } catch (error) {
+    console.error("[developer-api] key revocation failed:", error);
+    apiError(res, 500, "key_revocation_failed", "Impossible de révoquer la clé API.");
+  }
+});
+
+apiV1Router.use(requireApiKey);
+
+apiV1Router.get("/account", async (req, res) => {
+  try {
+    const userSnapshot = await firestoreDb.collection("users").doc((req as any).userId as string).get();
+    if (!userSnapshot.exists) {
+      apiError(res, 404, "account_not_found", "Compte Texerra introuvable.");
+      return;
+    }
+    const user = userSnapshot.data() ?? {};
+    const balance = Number.parseFloat(String(user.balance ?? "0"));
+    res.json({
+      ok: true,
+      data: {
+        balance: Number.isFinite(balance) ? balance : 0,
+        currency: "EUR",
+        displayCurrency: String(user.currency ?? "EUR"),
+      },
+    });
+  } catch (error) {
+    console.error("[developer-api] account read failed:", error);
+    apiError(res, 500, "account_unavailable", "Impossible de récupérer votre compte.");
+  }
+});
+
+apiV1Router.get("/countries", async (_req, res) => {
+  try {
+    const prices = await getCachedPrices();
+    const seen = new Set<string>();
+    const countries: Array<{ code: string; name: string; available: boolean; availableServices: number; priceFrom: number | null; currency: string }> = [];
+
+    for (const country of Object.values(GRIZZLY_COUNTRIES)) {
+      const code = country.iso.toUpperCase();
+      if (seen.has(code)) continue;
+      seen.add(code);
+      const countryId = grizzlyIdFromIso(code);
+      if (countryId === null) continue;
+      const countryPrices = prices[String(countryId)] ?? {};
+      let availableServices = 0;
+      let priceFrom: number | null = null;
+
+      for (const service of getEnabledServices()) {
+        const entry = countryPrices[service.providerCode];
+        if (!entry || entry.count <= 0) continue;
+        const price = sellingPrice(prices, countryId, service.providerCode);
+        if (price === null) continue;
+        availableServices += 1;
+        if (priceFrom === null || price < priceFrom) priceFrom = price;
+      }
+
+      countries.push({
+        code,
+        name: country.fr,
+        available: availableServices > 0,
+        availableServices,
+        priceFrom,
+        currency: "EUR",
+      });
+    }
+
+    countries.sort((a, b) => a.name.localeCompare(b.name, "fr"));
+    res.json({ ok: true, data: countries.filter((country) => country.available) });
+  } catch (error) {
+    console.error("[developer-api] countries read failed:", error);
+    apiError(res, 503, "catalog_unavailable", "Le catalogue des pays est temporairement indisponible.");
+  }
+});
+
+apiV1Router.get("/services", async (req, res) => {
+  const requestedCountry = String(req.query.country ?? "").trim().toUpperCase();
+  let selectedCountryId: number | null = null;
+
+  if (requestedCountry) {
+    if (!/^[A-Z]{2}$/.test(requestedCountry)) {
+      apiError(res, 400, "invalid_country", "Utilisez un code pays ISO à deux lettres, par exemple CM.");
+      return;
+    }
+    selectedCountryId = grizzlyIdFromIso(requestedCountry);
+    if (selectedCountryId === null || GRIZZLY_COUNTRIES[selectedCountryId]?.iso !== requestedCountry) {
+      apiError(res, 400, "unsupported_country", "Ce pays n’est pas pris en charge.");
+      return;
+    }
+  }
+
+  try {
+    const prices = await getCachedPrices();
+    const countryIds = selectedCountryId !== null
+      ? [selectedCountryId]
+      : Object.keys(prices).map((id) => Number(id)).filter((id) => !!GRIZZLY_COUNTRIES[id]);
+    const services = getEnabledServices().map((service) => {
+      let minPrice: number | null = null;
+      let exactPrice: number | null = null;
+      const availableIso = new Set<string>();
+
+      for (const countryId of countryIds) {
+        const entry = prices[String(countryId)]?.[service.providerCode];
+        if (!entry || entry.count <= 0) continue;
+        const price = sellingPrice(prices, countryId, service.providerCode);
+        if (price === null) continue;
+        const country = GRIZZLY_COUNTRIES[countryId];
+        if (country) availableIso.add(country.iso);
+        if (minPrice === null || price < minPrice) minPrice = price;
+        if (selectedCountryId === countryId) exactPrice = price;
+      }
+
+      return {
+        id: service.serviceId,
+        name: service.displayName,
+        category: service.category,
+        available: availableIso.size > 0,
+        price: selectedCountryId !== null ? exactPrice : null,
+        priceFrom: minPrice,
+        availableCountries: availableIso.size,
+        currency: "EUR",
+      };
+    });
+
+    services.sort((a, b) => {
+      if (a.available !== b.available) return a.available ? -1 : 1;
+      const priceA = a.price ?? a.priceFrom ?? Number.MAX_SAFE_INTEGER;
+      const priceB = b.price ?? b.priceFrom ?? Number.MAX_SAFE_INTEGER;
+      if (priceA !== priceB) return priceA - priceB;
+      return a.name.localeCompare(b.name, "fr");
+    });
+    res.json({ ok: true, data: services });
+  } catch (error) {
+    console.error("[developer-api] services read failed:", error);
+    apiError(res, 503, "catalog_unavailable", "Le catalogue des services est temporairement indisponible.");
+  }
+});
+
+const CreateApiOrderSchema = z.object({
+  country: z.string().regex(/^[A-Za-z]{2}$/),
+  service: z.string().min(2).max(80),
+}).strict();
+
+function publicOrder(orderId: string, order: Record<string, any>) {
+  const service = getEnabledServices().find((entry) => entry.providerCode === String(order.serviceCode ?? ""));
+  const country = GRIZZLY_COUNTRIES[Number(order.countryCode)];
+  const numericPrice = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
+  return {
+    id: orderId,
+    service: service?.serviceId ?? String(order.serviceCode ?? "").toLowerCase(),
+    serviceName: service?.displayName ?? "Service",
+    country: country ? { code: country.iso, name: country.fr } : null,
+    phoneNumber: order.phoneNumber ?? null,
+    smsCode: order.smsCode ?? null,
+    status: String(order.status ?? "unknown"),
+    price: Number.isFinite(numericPrice) ? numericPrice : 0,
+    currency: "EUR",
+    expiresAt: order.expiresAt ?? null,
+    createdAt: order.createdAt ?? null,
+    updatedAt: order.updatedAt ?? null,
+  };
+}
+
+async function refreshApiOrder(orderId: string, userId: string): Promise<Record<string, any> | null> {
+  const orderRef = firestoreDb.collection("orders").doc(orderId);
+  const snapshot = await orderRef.get();
+  if (!snapshot.exists || snapshot.data()?.userId !== userId) return null;
+
+  let order = snapshot.data() ?? {};
+  if (order.status !== "active" || !order.externalOrderId) return order;
+
+  const expiresAt = order.expiresAt ? new Date(String(order.expiresAt)).getTime() : 0;
+  if (expiresAt > 0 && Date.now() > expiresAt) {
+    await cancelOrder(Number(order.externalOrderId)).catch(() => {});
+    const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
+    if (refund > 0) await atomicRefundOrder(orderId, userId, refund, "expired");
+  } else {
+    try {
+      const result = await checkOrder(Number(order.externalOrderId));
+      if (result.status === "received" && result.code) {
+        const userRef = firestoreDb.collection("users").doc(userId);
+        let newlyCompleted = false;
+        await firestoreDb.runTransaction(async (transaction) => {
+          const latestSnapshot = await transaction.get(orderRef);
+          if (!latestSnapshot.exists) return;
+          const latest = latestSnapshot.data() ?? {};
+          if (latest.status !== "active" || latest.smsCode) return;
+          const now = new Date().toISOString();
+          transaction.update(orderRef, {
+            smsCode: result.code,
+            smsText: result.code,
+            status: "completed",
+            updatedAt: now,
+          });
+          transaction.set(userRef, {
+            successfulOrdersCount: FieldValue.increment(1),
+            totalSuccessfulSpend: FieldValue.increment(Number(latest.priceNum ?? latest.price ?? 0)),
+            updatedAt: now,
+          }, { merge: true });
+          newlyCompleted = true;
+        });
+
+        if (newlyCompleted) {
+          await finishOrder(Number(order.externalOrderId)).catch(() => {});
+          const price = Number(order.priceNum ?? order.price ?? 0);
+          const margin = Number(order.marginNum);
+          if (price > 0) {
+            await createCommissionForOrder(
+              orderId,
+              userId,
+              price,
+              Number.isFinite(margin) ? margin : null
+            ).catch((error) => console.error("[developer-api] commission recording failed:", error));
+          }
+        }
+      } else if (result.status === "cancelled") {
+        const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
+        if (refund > 0) await atomicRefundOrder(orderId, userId, refund, "expired");
+      }
+    } catch (error) {
+      console.error("[developer-api] order status check failed:", error);
+    }
+  }
+
+  const latestSnapshot = await orderRef.get();
+  return latestSnapshot.exists ? latestSnapshot.data() ?? null : null;
+}
+
+apiV1Router.post("/orders", async (req, res) => {
+  const parsed = CreateApiOrderSchema.safeParse(req.body);
+  if (!parsed.success) {
+    apiError(res, 400, "invalid_request", "Renseignez un code pays ISO et un identifiant de service valides.");
+    return;
+  }
+
+  const idempotencyKey = String(req.headers["idempotency-key"] ?? "").trim();
+  if (idempotencyKey.length < 8 || idempotencyKey.length > 128) {
+    apiError(res, 400, "idempotency_key_required", "Ajoutez un en-tête Idempotency-Key unique pour chaque nouvelle commande.");
+    return;
+  }
+
+  const userId = (req as any).userId as string;
+  const countryIso = parsed.data.country.toUpperCase();
+  const countryId = grizzlyIdFromIso(countryIso);
+  if (countryId === null || GRIZZLY_COUNTRIES[countryId]?.iso !== countryIso) {
+    apiError(res, 400, "unsupported_country", "Ce pays n’est pas pris en charge.");
+    return;
+  }
+
+  const service = getEnabledServices().find((entry) => entry.serviceId === parsed.data.service.trim().toLowerCase());
+  if (!service) {
+    apiError(res, 400, "unknown_service", "Identifiant de service inconnu. Consultez le catalogue Texerra.");
+    return;
+  }
+
+  let prices;
+  try {
+    prices = await getCachedPrices();
+  } catch (error) {
+    console.error("[developer-api] order price lookup failed:", error);
+    apiError(res, 503, "catalog_unavailable", "Les tarifs sont temporairement indisponibles.");
+    return;
+  }
+
+  const priceEur = sellingPrice(prices, countryId, service.providerCode);
+  if (priceEur === null) {
+    apiError(res, 409, "service_unavailable", "Ce service n’est pas disponible dans ce pays actuellement.");
+    return;
+  }
+  const entry = prices[String(countryId)]?.[service.providerCode];
+  const costUsd = entry && Number.isFinite(Number(entry.cost)) && Number(entry.cost) > 0 ? Number(entry.cost) : null;
+  const marginEur = costUsd !== null ? priceEur - costUsd * USD_TO_EUR : null;
+
+  const requestHash = sha256(userId + "|" + idempotencyKey);
+  const idempotencyRef = firestoreDb.collection("api_idempotency").doc(requestHash);
+  const userRef = firestoreDb.collection("users").doc(userId);
+  const orderId = randomBytes(16).toString("hex");
+  const orderRef = firestoreDb.collection("orders").doc(orderId);
+  const now = new Date().toISOString();
+  let existingOrderId = "";
+  let transactionError = "";
+
+  try {
+    await firestoreDb.runTransaction(async (transaction) => {
+      existingOrderId = "";
+      transactionError = "";
+      const idempotencySnapshot = await transaction.get(idempotencyRef);
+      if (idempotencySnapshot.exists) {
+        const existing = idempotencySnapshot.data() ?? {};
+        if (existing.status === "completed" && existing.orderId) existingOrderId = String(existing.orderId);
+        else transactionError = existing.status === "processing" ? "idempotency_in_progress" : "idempotency_key_used";
+        return;
+      }
+
+      const userSnapshot = await transaction.get(userRef);
+      if (!userSnapshot.exists) {
+        transactionError = "account_not_found";
+        return;
+      }
+
+      const balance = Number.parseFloat(String(userSnapshot.data()?.balance ?? "0"));
+      if (!Number.isFinite(balance) || balance < priceEur) {
+        transactionError = "insufficient_balance";
+        return;
+      }
+
+      transaction.update(userRef, {
+        balance: (balance - priceEur).toFixed(4),
+        updatedAt: now,
+      });
+      transaction.set(orderRef, {
+        id: orderId,
+        userId,
+        countryCode: String(countryId),
+        serviceCode: service.providerCode,
+        status: "processing",
+        price: priceEur.toFixed(4),
+        priceNum: priceEur,
+        currency: "EUR",
+        orderSource: "api",
+        createdAt: now,
+        updatedAt: now,
+      });
+      transaction.set(idempotencyRef, {
+        userId,
+        orderId,
+        status: "processing",
+        priceEur,
+        createdAt: now,
+      });
+    });
+  } catch (error) {
+    console.error("[developer-api] balance reservation failed:", error);
+    apiError(res, 500, "order_reservation_failed", "Impossible de réserver le montant de cette commande.");
+    return;
+  }
+
+  if (existingOrderId) {
+    const existingSnapshot = await firestoreDb.collection("orders").doc(existingOrderId).get();
+    if (existingSnapshot.exists) {
+      res.status(200).json({ ok: true, data: publicOrder(existingOrderId, existingSnapshot.data() ?? {}), idempotent: true });
+      return;
+    }
+    apiError(res, 409, "idempotency_conflict", "Cette clé de requête a déjà été utilisée.");
+    return;
+  }
+  if (transactionError) {
+    const messages: Record<string, { status: number; message: string }> = {
+      idempotency_in_progress: { status: 409, message: "Cette requête est déjà en cours." },
+      idempotency_key_used: { status: 409, message: "Cette clé de requête a déjà été utilisée. Utilisez une nouvelle clé pour une nouvelle commande." },
+      account_not_found: { status: 404, message: "Compte Texerra introuvable." },
+      insufficient_balance: { status: 402, message: "Votre solde Texerra est insuffisant. Rechargez votre portefeuille avant de commander." },
+    };
+    const mapped = messages[transactionError] ?? { status: 409, message: "La requête ne peut pas être exécutée." };
+    apiError(res, mapped.status, transactionError, mapped.message);
+    return;
+  }
+
+  let providerOrder: { id: number; phone: string };
+  try {
+    providerOrder = await buyNumber(countryId, service.providerCode);
+  } catch (error) {
+    console.error("[developer-api] number allocation failed:", error);
+    try {
+      await firestoreDb.runTransaction(async (transaction) => {
+        const [userSnapshot, idempotencySnapshot, orderSnapshot] = await Promise.all([
+          transaction.get(userRef),
+          transaction.get(idempotencyRef),
+          transaction.get(orderRef),
+        ]);
+        const idempotency = idempotencySnapshot.data() ?? {};
+        if (!idempotencySnapshot.exists || idempotency.status !== "processing" || !orderSnapshot.exists) return;
+        if (userSnapshot.exists) {
+          const balance = Number.parseFloat(String(userSnapshot.data()?.balance ?? "0"));
+          transaction.update(userRef, {
+            balance: (balance + priceEur).toFixed(4),
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        transaction.delete(orderRef);
+        transaction.update(idempotencyRef, {
+          status: "failed",
+          failedAt: new Date().toISOString(),
+          failureCode: error instanceof Error && error.message === "no_numbers" ? "no_stock" : "allocation_failed",
+        });
+      });
+    } catch (refundError) {
+      console.error("[developer-api] failed-order refund error:", refundError);
+      apiError(res, 500, "refund_pending", "La commande n’a pas abouti. Le traitement du remboursement doit être vérifié.");
+      return;
+    }
+
+    if (error instanceof Error && error.message === "no_numbers") {
+      apiError(res, 503, "no_stock", "Aucun numéro n’est disponible pour ce service dans ce pays.");
+    } else {
+      apiError(res, 503, "service_temporarily_unavailable", "Le service de commande est temporairement indisponible. Votre solde a été recrédité.");
+    }
+    return;
+  }
+
+  const expiresAt = new Date(Date.now() + 20 * 60_000).toISOString();
+  const orderData: Record<string, any> = {
+    id: orderId,
+    userId,
+    countryCode: String(countryId),
+    serviceCode: service.providerCode,
+    phoneNumber: "+" + providerOrder.phone,
+    externalOrderId: String(providerOrder.id),
+    status: "active",
+    price: priceEur.toFixed(4),
+    priceNum: priceEur,
+    currency: "EUR",
+    expiresAt,
+    createdAt: now,
+    updatedAt: new Date().toISOString(),
+    orderSource: "api",
+  };
+  if (costUsd !== null && marginEur !== null) {
+    orderData.costUsd = costUsd.toFixed(6);
+    orderData.costUsdNum = costUsd;
+    orderData.margin = marginEur.toFixed(4);
+    orderData.marginNum = marginEur;
+    orderData.marginRatio = MARGIN_RATIO;
+  }
+
+  try {
+    await firestoreDb.runTransaction(async (transaction) => {
+      const idempotencySnapshot = await transaction.get(idempotencyRef);
+      if (!idempotencySnapshot.exists || idempotencySnapshot.data()?.status !== "processing") {
+        throw new Error("idempotency_state_changed");
+      }
+      transaction.set(orderRef, orderData);
+      transaction.set(userRef, {
+        totalOrdersCount: FieldValue.increment(1),
+        updatedAt: new Date().toISOString(),
+      }, { merge: true });
+      transaction.update(idempotencyRef, {
+        status: "completed",
+        completedAt: new Date().toISOString(),
+      });
+    });
+  } catch (error) {
+    console.error("[developer-api] allocated order persistence failed:", error);
+    apiError(res, 500, "order_persistence_pending", "Le numéro a été attribué, mais son enregistrement est en cours de vérification. Contactez le support en indiquant votre clé de requête.");
+    return;
+  }
+
+  res.status(201).json({ ok: true, data: publicOrder(orderId, orderData) });
+});
+
+apiV1Router.get("/orders", async (req, res) => {
+  try {
+    const userId = (req as any).userId as string;
+    const limitValue = Number(req.query.limit ?? 50);
+    const limit = Number.isInteger(limitValue) ? Math.max(1, Math.min(100, limitValue)) : 50;
+    const status = String(req.query.status ?? "").trim();
+    const snapshot = await firestoreDb.collection("orders").where("userId", "==", userId).get();
+    const orders = snapshot.docs
+      .map((document) => ({ id: document.id, data: document.data() }))
+      .sort((a, b) => String(b.data.createdAt ?? "").localeCompare(String(a.data.createdAt ?? "")))
+      .filter((entry) => !status || String(entry.data.status) === status)
+      .slice(0, limit)
+      .map((entry) => publicOrder(entry.id, entry.data));
+    res.json({ ok: true, data: orders, pagination: { limit, returned: orders.length } });
+  } catch (error) {
+    console.error("[developer-api] order history failed:", error);
+    apiError(res, 500, "orders_unavailable", "Impossible de récupérer l’historique des commandes.");
+  }
+});
+
+apiV1Router.get("/orders/:id", async (req, res) => {
+  const orderId = String(req.params.id ?? "");
+  if (!/^[a-fA-F0-9-]{16,64}$/.test(orderId)) {
+    apiError(res, 400, "invalid_order_id", "Identifiant de commande invalide.");
+    return;
+  }
+  try {
+    const order = await refreshApiOrder(orderId, (req as any).userId as string);
+    if (!order) {
+      apiError(res, 404, "order_not_found", "Commande introuvable.");
+      return;
+    }
+    res.json({ ok: true, data: publicOrder(orderId, order) });
+  } catch (error) {
+    console.error("[developer-api] order read failed:", error);
+    apiError(res, 500, "order_unavailable", "Impossible de récupérer cette commande.");
+  }
+});
+
+apiV1Router.post("/orders/:id/cancel", async (req, res) => {
+  const orderId = String(req.params.id ?? "");
+  if (!/^[a-fA-F0-9-]{16,64}$/.test(orderId)) {
+    apiError(res, 400, "invalid_order_id", "Identifiant de commande invalide.");
+    return;
+  }
+
+  const userId = (req as any).userId as string;
+  try {
+    const orderRef = firestoreDb.collection("orders").doc(orderId);
+    const snapshot = await orderRef.get();
+    if (!snapshot.exists || snapshot.data()?.userId !== userId) {
+      apiError(res, 404, "order_not_found", "Commande introuvable.");
+      return;
+    }
+    const order = snapshot.data() ?? {};
+    if (order.status !== "active") {
+      res.json({ ok: true, data: publicOrder(orderId, order) });
+      return;
+    }
+
+    if (order.externalOrderId) {
+      await cancelOrder(Number(order.externalOrderId)).catch((error) => {
+        console.error("[developer-api] provider cancellation request failed:", error);
+      });
+    }
+    const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
+    if (refund > 0) await atomicRefundOrder(orderId, userId, refund, "cancelled");
+    const updated = await orderRef.get();
+    res.json({ ok: true, data: publicOrder(orderId, updated.data() ?? order) });
+  } catch (error) {
+    console.error("[developer-api] order cancellation failed:", error);
+    apiError(res, 500, "cancellation_failed", "Impossible de traiter l’annulation de cette commande.");
+  }
+});
+
+export { apiV1Router, developerRouter };

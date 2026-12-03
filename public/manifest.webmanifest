@@ -33,23 +33,45 @@
       "url": "/order",
       "icons": [
         {
-          "src": "/logo-full.png",
-          "sizes": "1080x1080",
-          "type": "image/png",
-          "purpose": "any"
+          "src": "/favicon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
         }
       ]
     },
     {
-      "name": "Portefeuille",
-      "short_name": "Portefeuille",
+      "name": "Recharger mon solde",
+      "short_name": "Recharger",
       "url": "/wallet",
       "icons": [
         {
-          "src": "/logo-full.png",
-          "sizes": "1080x1080",
-          "type": "image/png",
-          "purpose": "any"
+          "src": "/favicon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Historique des commandes",
+      "short_name": "Historique",
+      "url": "/dashboard?section=history#order-history",
+      "icons": [
+        {
+          "src": "/favicon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Documentation API",
+      "short_name": "API",
+      "url": "/developers",
+      "icons": [
+        {
+          "src": "/favicon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
         }
       ]
     }

@@ -10,6 +10,7 @@ import Dashboard from "./pages/dashboard";
 import Wallet from "./pages/wallet";
 import FaqPage from "./pages/faq";
 import NotFound from "./pages/not-found";
+import DeveloperPage from "./pages/developer";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
@@ -326,6 +327,9 @@ function AppRoutes() {
           </Route>
           <Route path="/wallet">
             <ProtectedRoute component={Wallet} />
+          </Route>
+          <Route path="/developers">
+            <Layout><DeveloperPage /></Layout>
           </Route>
           <Route path="/faq">
             <Layout><FaqPage /></Layout>

@@ -2,6 +2,7 @@
 
 import express, { type Request, type Response, type NextFunction } from "express";
 import cors from "cors";
+import { apiV1Router, developerRouter } from "../handlers/developer-api.js";
 
 // Importation ESM : On pointe maintenant vers le dossier "../handlers"
 import healthRouter from "../handlers/health.js";
@@ -23,6 +24,16 @@ import affiliateRouter from "../handlers/affiliate.js";
 import notificationsRouter from "../handlers/notifications.js";
 
 const app = express();
+
+// API publique destinée aux intégrations externes : aucun cookie n'est requis.
+// La clé Texerra est transmise explicitement dans Authorization ou X-Texerra-Key.
+app.use("/api/v1", cors({
+  origin: "*",
+  credentials: false,
+  methods: ["GET", "POST", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization", "Idempotency-Key", "X-Texerra-Key"],
+  maxAge: 600,
+}));
 
 /* ═══════════════════════════════════════════════════════════════
  * CORS — Configuration avec credentials pour permettre les cookies
@@ -91,6 +102,8 @@ app.use("/api/contact", contactRouter);
 //         PATCH /api/affiliate/admin/withdrawals/:id
 //         GET  /api/affiliate/admin/stats
 app.use("/api/affiliate", affiliateRouter);
+app.use("/api/developer", developerRouter);
+app.use("/api/v1", apiV1Router);
 
 // ➕ NOUVEAU : routes admin (protégées par requireAdmin dans le handler)
 app.use("/api/admin", adminRouter);

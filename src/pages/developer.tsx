@@ -1,0 +1,322 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "wouter";
+import {
+  AlertCircle, BookOpen, Check, CheckCircle2, Code2, Copy, KeyRound,
+  Loader2, LockKeyhole, RefreshCw, ShieldCheck, Terminal, Trash2,
+} from "lucide-react";
+import { useAuth } from "../lib/auth-context";
+import { useMeta } from "../lib/use-meta";
+
+type ApiKeyInfo = {
+  active: boolean;
+  prefix?: string;
+  createdAt?: string | null;
+  lastUsedAt?: string | null;
+};
+
+type ApiResponse<T> = {
+  ok?: boolean;
+  data?: T;
+  error?: { code?: string; message?: string };
+};
+
+async function readJson<T>(response: Response): Promise<ApiResponse<T>> {
+  return response.json().catch(() => ({} as ApiResponse<T>));
+}
+
+function dateLabel(value?: string | null): string {
+  if (!value) return "Jamais";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" });
+}
+
+const javascriptExample = [
+  'const API_URL = "https://www.texerra.site/api/v1";',
+  'const API_KEY = process.env.TEXERRA_API_KEY;',
+  "",
+  "async function texerra(path, options = {}) {",
+  "  const response = await fetch(API_URL + path, {",
+  "    ...options,",
+  "    headers: {",
+  '      "Authorization": "Bearer " + API_KEY,',
+  '      "Content-Type": "application/json",',
+  "      ...(options.headers || {}),",
+  "    },",
+  "  });",
+  "  const result = await response.json();",
+  "  if (!response.ok) throw new Error(result.error?.message || 'Texerra API error');",
+  "  return result.data;",
+  "}",
+  "",
+  "const services = await texerra('/services?country=CM');",
+  "const order = await texerra('/orders', {",
+  '  method: "POST",',
+  "  headers: { 'Idempotency-Key': crypto.randomUUID() },",
+  '  body: JSON.stringify({ country: "CM", service: "whatsapp" }),',
+  "});",
+  "console.log(order.phoneNumber, order.id);",
+].join("\n");
+
+const phpExample = [
+  '$apiKey = getenv("TEXERRA_API_KEY");',
+  '$baseUrl = "https://www.texerra.site/api/v1";',
+  '$response = file_get_contents($baseUrl . "/services?country=CM", false, stream_context_create([',
+  '  "http" => ["header" => "Authorization: Bearer " . $apiKey . "\\r\\n"]',
+  ']));',
+  '$services = json_decode($response, true)["data"];',
+].join("\n");
+
+export default function DeveloperPage() {
+  useMeta({
+    title: "Documentation API — Texerra SMS",
+    description: "Intégrez le catalogue, les tarifs et les commandes Texerra dans votre site ou application.",
+    canonical: "https://texerra.site/developers",
+    noindex: true,
+  });
+
+  const { user, loading: authLoading } = useAuth();
+  const [keyInfo, setKeyInfo] = useState<ApiKeyInfo | null>(null);
+  const [freshKey, setFreshKey] = useState("");
+  const [loadingKey, setLoadingKey] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [copied, setCopied] = useState("");
+  const apiBase = useMemo(() => (typeof window !== "undefined" ? window.location.origin + "/api/v1" : "https://www.texerra.site/api/v1"), []);
+
+  const loadKey = useCallback(async () => {
+    if (!user) {
+      setKeyInfo(null);
+      setLoadingKey(false);
+      return;
+    }
+    setLoadingKey(true);
+    setError("");
+    try {
+      const token = await user.getIdToken();
+      const response = await fetch("/api/developer/key", {
+        headers: { Authorization: "Bearer " + token },
+      });
+      const result = await readJson<ApiKeyInfo>(response);
+      if (!response.ok || !result.data) throw new Error(result.error?.message || "Impossible de charger la clé API.");
+      setKeyInfo(result.data);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Impossible de charger la clé API.");
+    } finally {
+      setLoadingKey(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void loadKey();
+  }, [loadKey]);
+
+  const copyText = async (value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(label);
+      window.setTimeout(() => setCopied(""), 1800);
+    } catch {
+      setError("La copie automatique n’a pas fonctionné. Sélectionnez le texte pour le copier.");
+    }
+  };
+
+  const createKey = async () => {
+    if (!user) return;
+    if (keyInfo?.active && !window.confirm("Créer une nouvelle clé révoquera immédiatement l’ancienne. Continuer ?")) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    setFreshKey("");
+    try {
+      const token = await user.getIdToken();
+      const response = await fetch("/api/developer/key", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const result = await readJson<{ key: string }>(response);
+      if (!response.ok || !result.data?.key) throw new Error(result.error?.message || "La clé n’a pas pu être créée.");
+      setFreshKey(result.data.key);
+      setNotice("Votre nouvelle clé est active. Copiez-la et conservez-la dans un environnement serveur sécurisé.");
+      await loadKey();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "La clé n’a pas pu être créée.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revokeKey = async () => {
+    if (!user || !keyInfo?.active) return;
+    if (!window.confirm("Révoquer cette clé ? Les intégrations qui l’utilisent cesseront immédiatement de fonctionner.")) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    setFreshKey("");
+    try {
+      const token = await user.getIdToken();
+      const response = await fetch("/api/developer/key", {
+        method: "DELETE",
+        headers: { Authorization: "Bearer " + token },
+      });
+      const result = await readJson<{ revoked: boolean }>(response);
+      if (!response.ok) throw new Error(result.error?.message || "La révocation a échoué.");
+      setNotice("La clé API a été révoquée.");
+      await loadKey();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "La révocation a échoué.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const endpoints = [
+    { method: "GET", path: "/account", description: "Solde disponible et devise du compte." },
+    { method: "GET", path: "/countries", description: "Pays disposant actuellement d’au moins un service." },
+    { method: "GET", path: "/services?country=CM", description: "Catalogue et prix exacts pour un pays ISO." },
+    { method: "POST", path: "/orders", description: "Commander un numéro ; envoi de l’en-tête Idempotency-Key obligatoire." },
+    { method: "GET", path: "/orders", description: "Historique des commandes du compte (paramètre limit de 1 à 100)." },
+    { method: "GET", path: "/orders/{id}", description: "État d’une commande et code SMS dès sa réception." },
+    { method: "POST", path: "/orders/{id}/cancel", description: "Annuler une commande encore active et demander le remboursement." },
+  ];
+
+  return (
+    <div className="min-h-screen bg-[#f1eee7] px-3.5 py-5 sm:px-6 sm:py-8">
+      <div className="mx-auto max-w-5xl space-y-6">
+        <header className="rounded-3xl border border-[#e6ded2] bg-white p-5 shadow-sm sm:p-8">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="max-w-2xl">
+              <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-[#f7e9df] px-3 py-1 text-xs font-bold text-[#a94f2d]">
+                <Code2 className="h-3.5 w-3.5" /> TEXERRA DEVELOPER API
+              </div>
+              <h1 className="text-2xl font-extrabold tracking-tight text-[#29231f] sm:text-3xl">Connectez votre plateforme à Texerra</h1>
+              <p className="mt-3 text-sm leading-6 text-[#756d63]">
+                Chargez le catalogue, récupérez les tarifs en temps réel et passez des commandes depuis votre propre site ou application, avec le compte et le portefeuille Texerra associés à votre clé.
+              </p>
+            </div>
+            <div className="rounded-2xl bg-[#f8f5ef] p-3 text-[#b95634]">
+              <BookOpen className="h-7 w-7" />
+            </div>
+          </div>
+          <div className="mt-6 flex flex-wrap gap-2 text-xs font-semibold text-[#6e675f]">
+            <span className="rounded-full border border-[#e9e2d8] px-3 py-1.5">Tarifs Texerra</span>
+            <span className="rounded-full border border-[#e9e2d8] px-3 py-1.5">Clé privée</span>
+            <span className="rounded-full border border-[#e9e2d8] px-3 py-1.5">Historique inclus</span>
+            <span className="rounded-full border border-[#e9e2d8] px-3 py-1.5">EUR</span>
+          </div>
+        </header>
+
+        <section className="rounded-3xl border border-[#e6ded2] bg-white p-5 shadow-sm sm:p-7">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 text-[#29231f]">
+                <KeyRound className="h-5 w-5 text-[#b95634]" />
+                <h2 className="text-lg font-extrabold">Votre clé API</h2>
+              </div>
+              <p className="mt-1 text-sm text-[#81796f]">Une clé privée relie votre intégration à votre compte et à votre solde Texerra.</p>
+            </div>
+            {keyInfo?.active && <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700"><CheckCircle2 className="h-3.5 w-3.5" /> Active</span>}
+          </div>
+
+          {authLoading || loadingKey ? (
+            <div className="mt-5 flex items-center gap-2 py-4 text-sm text-[#81796f]"><Loader2 className="h-4 w-4 animate-spin" /> Chargement de votre espace API…</div>
+          ) : !user ? (
+            <div className="mt-5 rounded-2xl border border-[#eee5db] bg-[#faf8f4] p-5">
+              <p className="text-sm text-[#625b52]">Connectez-vous à votre compte Texerra pour générer et gérer une clé API. La documentation reste consultable ci-dessous.</p>
+              <Link href="/sign-in" className="mt-4 inline-flex items-center rounded-xl bg-[#b95634] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#98452a]">Se connecter</Link>
+            </div>
+          ) : (
+            <div className="mt-5 space-y-4">
+              {keyInfo?.active ? (
+                <div className="rounded-2xl border border-[#e8e1d8] bg-[#faf9f6] p-4">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#91877b]">Clé actuellement active</p>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+                    <code className="rounded-lg bg-white px-3 py-2 text-sm font-bold tracking-wide text-[#37312b]">{keyInfo.prefix}••••••••••••••••</code>
+                    <button type="button" onClick={revokeKey} disabled={busy} className="inline-flex items-center gap-2 rounded-xl border border-red-200 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-50 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5" /> Révoquer</button>
+                  </div>
+                  <div className="mt-3 grid gap-2 text-xs text-[#82796f] sm:grid-cols-2">
+                    <p>Créée le : <strong className="text-[#514a42]">{dateLabel(keyInfo.createdAt)}</strong></p>
+                    <p>Dernière utilisation : <strong className="text-[#514a42]">{dateLabel(keyInfo.lastUsedAt)}</strong></p>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-dashed border-[#d9cfc1] bg-[#faf9f6] p-5 text-sm text-[#756d63]">Aucune clé API active sur ce compte.</div>
+              )}
+
+              {freshKey && (
+                <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4">
+                  <div className="flex items-center gap-2 text-sm font-extrabold text-amber-900"><LockKeyhole className="h-4 w-4" /> Copiez votre clé maintenant</div>
+                  <p className="mt-1 text-xs leading-5 text-amber-800">Pour votre sécurité, la clé complète ne sera plus affichée après avoir quitté cette page ou actualisé le navigateur.</p>
+                  <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                    <code className="min-w-0 flex-1 break-all rounded-xl border border-amber-200 bg-white p-3 text-xs text-[#3d342c]">{freshKey}</code>
+                    <button type="button" onClick={() => void copyText(freshKey, "key")} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#a94f2d] px-4 py-3 text-sm font-bold text-white hover:bg-[#8f4026]">{copied === "key" ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} Copier</button>
+                  </div>
+                </div>
+              )}
+
+              <button type="button" onClick={createKey} disabled={busy} className="inline-flex items-center gap-2 rounded-xl bg-[#b95634] px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#98452a] disabled:cursor-not-allowed disabled:opacity-50">
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                {keyInfo?.active ? "Régénérer la clé API" : "Générer ma clé API"}
+              </button>
+            </div>
+          )}
+
+          {error && <div className="mt-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{error}</div>}
+          {notice && <div className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />{notice}</div>}
+        </section>
+
+        <section className="rounded-3xl border border-[#e6ded2] bg-white p-5 shadow-sm sm:p-7">
+          <div className="flex items-center gap-2 text-[#29231f]"><ShieldCheck className="h-5 w-5 text-[#b95634]" /><h2 className="text-lg font-extrabold">Authentification et règles</h2></div>
+          <div className="mt-4 grid gap-3 text-sm leading-6 text-[#6f675e] sm:grid-cols-2">
+            <div className="rounded-2xl bg-[#faf8f4] p-4"><strong className="text-[#3e3831]">URL de base</strong><p className="mt-1 break-all font-mono text-xs">{apiBase}</p></div>
+            <div className="rounded-2xl bg-[#faf8f4] p-4"><strong className="text-[#3e3831]">En-tête requis</strong><p className="mt-1 font-mono text-xs">Authorization: Bearer VOTRE_CLE</p></div>
+            <div className="rounded-2xl bg-[#faf8f4] p-4"><strong className="text-[#3e3831]">Facturation</strong><p className="mt-1">Les commandes sont débitées du portefeuille Texerra du compte associé à la clé. La devise de facturation API est l’euro (EUR).</p></div>
+            <div className="rounded-2xl bg-[#faf8f4] p-4"><strong className="text-[#3e3831]">Limitation</strong><p className="mt-1">120 requêtes par minute et par clé. Les réponses d’erreur utilisent les codes HTTP habituels.</p></div>
+          </div>
+          <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
+            <strong>Important : gardez votre clé côté serveur.</strong> Ne l’insérez jamais dans le code JavaScript public de votre site, une application mobile ou un dépôt Git. Une clé exposée permettrait à une autre personne d’utiliser le solde de votre compte. Révoquez-la immédiatement en cas de fuite.
+          </div>
+        </section>
+
+        <section className="rounded-3xl border border-[#e6ded2] bg-white p-5 shadow-sm sm:p-7">
+          <div className="flex items-center gap-2 text-[#29231f]"><Terminal className="h-5 w-5 text-[#b95634]" /><h2 className="text-lg font-extrabold">Exemple d’intégration JavaScript côté serveur</h2></div>
+          <p className="mt-2 text-sm text-[#81796f]">Exemple Node.js : le navigateur de votre client appelle votre serveur, et votre serveur appelle Texerra avec la clé privée.</p>
+          <div className="relative mt-4 overflow-hidden rounded-2xl bg-[#211f1c]">
+            <button type="button" onClick={() => void copyText(javascriptExample, "js")} className="absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-bold text-white hover:bg-white/20">{copied === "js" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} Copier</button>
+            <pre className="overflow-x-auto p-5 pt-14 text-xs leading-6 text-[#f0eae1]"><code>{javascriptExample}</code></pre>
+          </div>
+          <div className="mt-5 flex items-center justify-between gap-3"><h3 className="text-sm font-extrabold text-[#39332d]">Exemple PHP</h3><button type="button" onClick={() => void copyText(phpExample, "php")} className="inline-flex items-center gap-1.5 rounded-lg border border-[#e8e1d8] px-3 py-2 text-xs font-bold text-[#5f574e]">{copied === "php" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} Copier</button></div>
+          <pre className="mt-3 overflow-x-auto rounded-2xl bg-[#f6f3ed] p-5 text-xs leading-6 text-[#39332d]"><code>{phpExample}</code></pre>
+        </section>
+
+        <section className="rounded-3xl border border-[#e6ded2] bg-white p-5 shadow-sm sm:p-7">
+          <h2 className="text-lg font-extrabold text-[#29231f]">Référence des endpoints</h2>
+          <p className="mt-1 text-sm text-[#81796f]">Tous les montants du catalogue sont les tarifs de vente Texerra, et non les coûts internes d’approvisionnement.</p>
+          <div className="mt-4 divide-y divide-[#eee8df]">
+            {endpoints.map((endpoint) => (
+              <div key={endpoint.method + endpoint.path} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:gap-4">
+                <span className={"w-14 shrink-0 rounded-md px-2 py-1 text-center font-mono text-[10px] font-extrabold " + (endpoint.method === "GET" ? "bg-emerald-50 text-emerald-700" : "bg-blue-50 text-blue-700")}>{endpoint.method}</span>
+                <code className="min-w-[190px] text-xs font-bold text-[#39332d]">{endpoint.path}</code>
+                <p className="text-xs leading-5 text-[#81796f]">{endpoint.description}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="rounded-3xl border border-[#e6ded2] bg-white p-5 shadow-sm sm:p-7">
+          <h2 className="text-lg font-extrabold text-[#29231f]">Créer une commande</h2>
+          <p className="mt-2 text-sm leading-6 text-[#756d63]">Envoyez un code pays ISO (CM, CI, SN…), l’identifiant stable du service retourné par le catalogue et une clé Idempotency-Key différente pour chaque nouvelle tentative d’achat.</p>
+          <pre className="mt-4 overflow-x-auto rounded-2xl bg-[#211f1c] p-5 text-xs leading-6 text-[#f0eae1]"><code>{'POST ' + apiBase + '/orders\nAuthorization: Bearer VOTRE_CLE\nIdempotency-Key: commande-unique-001\nContent-Type: application/json\n\n{\n  "country": "CM",\n  "service": "whatsapp"\n}'}</code></pre>
+          <p className="mt-3 text-xs leading-5 text-[#81796f]">Une répétition avec la même clé de requête ne crée pas une seconde commande : Texerra renvoie la commande déjà enregistrée ou signale qu’elle est encore en cours.</p>
+        </section>
+
+        <footer className="flex items-start gap-2 px-1 pb-6 text-xs leading-5 text-[#81796f]">
+          <LockKeyhole className="mt-0.5 h-4 w-4 shrink-0" />
+          Les identifiants internes d’approvisionnement, les coûts d’achat et les données d’autres comptes ne sont jamais inclus dans les réponses API.
+        </footer>
+      </div>
+    </div>
+  );
+}

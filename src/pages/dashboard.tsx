@@ -1913,6 +1913,21 @@ export default function Dashboard() {
 
   /* Persistance */
   const [tab, setTab] = useLocalStorage<DashTab>(TAB_KEY, "orders");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("section") !== "history") return;
+
+    setTab("orders");
+    const timer = window.setTimeout(() => {
+      document.getElementById("order-history")?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, []);
   const setAppShellBackAction = useAppShellBackAction();
 
   useEffect(() => {
@@ -2124,7 +2139,7 @@ export default function Dashboard() {
                 )}
 
                 {/* Historique */}
-                <div>
+                <div id="order-history" className="scroll-mt-24">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
                     <h2 className="text-base font-extrabold text-gray-900 flex items-center gap-2">
                       <Receipt className="w-4 h-4 text-gray-500" />

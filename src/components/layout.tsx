@@ -2,7 +2,7 @@ import { Link, useLocation } from "wouter";
 import { createContext, useContext, useState, type ReactNode, type Dispatch, type SetStateAction } from "react";
 import { useAuth } from "../lib/auth-context";
 import { useQuery } from "@tanstack/react-query";
-import { Wallet, LogOut, LayoutDashboard, Menu, X, Plus, ShoppingBag, HelpCircle, ArrowLeft, MessageCircle } from "lucide-react";
+import { Wallet, LogOut, LayoutDashboard, Menu, X, Plus, ShoppingBag, HelpCircle, ArrowLeft, MessageCircle, Code2 } from "lucide-react";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
@@ -32,6 +32,7 @@ const APP_NAV = [
   { href: "/dashboard", label: "Accueil", icon: LayoutDashboard },
   { href: "/order", label: "Commander", icon: ShoppingBag },
   { href: "/wallet", label: "Portefeuille", icon: Wallet },
+  { href: "/developers", label: "API", icon: Code2 },
   { href: "/faq", label: "Aide", icon: HelpCircle },
 ] as const;
 
@@ -56,6 +57,7 @@ function NativeAppShell({
     location === "/partners" ? "Devenir partenaire" :
     location === "/order" ? "Commander" :
     location === "/wallet" ? "Portefeuille" :
+    location === "/developers" ? "API développeurs" :
     location === "/faq" ? "Centre d’aide" : "Votre espace";
   const showBackAction = location !== "/dashboard" || Boolean(backAction);
 
