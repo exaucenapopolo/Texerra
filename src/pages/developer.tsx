@@ -278,6 +278,7 @@ export default function DeveloperPage() {
         <section className="rounded-3xl border border-[#e6ded2] bg-white p-5 shadow-sm sm:p-7">
           <h2 className="text-lg font-extrabold text-[#29231f]">Comprendre le catalogue et les prix</h2>
           <div className="mt-4 space-y-3 text-sm leading-6 text-[#625b52]">
+            <p><code>GET /account</code> renvoie le solde disponible du portefeuille lié à votre clé, ainsi que la devise du compte. Votre application peut vérifier ce solde avant de proposer un achat.</p>
             <p><code>GET /countries</code> renvoie les pays qui disposent actuellement d’au moins un service, avec leur code ISO, le nombre de services disponibles et le prix minimum constaté.</p>
             <p><code>GET /services</code> renvoie le catalogue. Ajoutez <code>?country=CM</code> pour obtenir les prix des services au Cameroun. Sans ce paramètre, l’API présente les services et leur prix minimum parmi les pays disponibles.</p>
             <p>Chaque service possède un identifiant dans le champ <code>id</code>. Utilisez cet identifiant exact pour commander : ne devinez pas le nom ni le code du service. Les montants retournés sont les prix de vente affichés par Texerra, en EUR, et non les coûts internes des fournisseurs.</p>
@@ -319,7 +320,7 @@ export default function DeveloperPage() {
           <div className="mt-4 space-y-2 text-xs leading-5 text-[#756d63]">
             <p><strong className="text-[#51483e]">country :</strong> code pays ISO à deux lettres (par exemple <code>CM</code> pour le Cameroun).</p>
             <p><strong className="text-[#51483e]">service :</strong> identifiant <code>id</code> obtenu dans le catalogue pour le service souhaité.</p>
-            <p><strong className="text-[#51483e]">Idempotency-Key :</strong> identifiant unique pour chaque nouvelle commande. Si votre application doit répéter la même requête après une coupure réseau, réutilisez la même clé d’idempotence : cela évite de lancer un nouvel achat par erreur. Pour une autre commande, créez une nouvelle valeur.</p>
+            <p><strong className="text-[#51483e]">Idempotency-Key :</strong> identifiant unique de 8 à 128 caractères pour chaque nouvelle commande. Si votre application doit répéter la même requête après une coupure réseau, réutilisez la même clé d’idempotence : cela évite de lancer un nouvel achat par erreur. Pour une autre commande, créez une nouvelle valeur.</p>
             <p><strong className="text-[#51483e]">Résultat :</strong> une réponse de création réussie contient notamment l’identifiant de commande, le numéro attribué, le service, le pays, le prix, la devise et le statut.</p>
           </div>
           <div className="mt-4 flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs leading-5 text-amber-900">
