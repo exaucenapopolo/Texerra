@@ -1,6 +1,6 @@
 /* Texerra — service worker. Private API responses are never cached. */
 const CACHE_PREFIX = "texerra-app-";
-/* v7 restores the known-good PWA shell and drops the experimental shortcut assets. */
+/* v8 refreshes the application shell for persistent offline support. */
 const CACHE_NAME = CACHE_PREFIX + "shell-v8";
 const SHELL_URL = new URL("./", self.registration.scope).href;
 const OFFLINE_URL = new URL("offline.html", self.registration.scope).href;
