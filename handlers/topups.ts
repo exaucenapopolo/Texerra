@@ -661,16 +661,17 @@ router.post("/webhook/nelsiuspay", async (req, res) => {
     } else if (details.status === "failed") {
       if (topup.status === "pending") {
         const failed = await atomicFail(topup.id);
-        if (failed) await notifyTopupStatus(topup, "failed");
-
-        const userDoc = await firestoreDb
-          .collection("users")
-          .doc(topup.userId)
-          .get();
-        if (userDoc.exists) {
-          const u = userDoc.data() as any;
-          if (u?.email) {
-            await sendTopupEmailWithHistory(topup, u, "failed");
+        if (failed) {
+          await notifyTopupStatus(topup, "failed");
+          const userDoc = await firestoreDb
+            .collection("users")
+            .doc(topup.userId)
+            .get();
+          if (userDoc.exists) {
+            const u = userDoc.data() as any;
+            if (u?.email) {
+              await sendTopupEmailWithHistory(topup, u, "failed");
+            }
           }
         }
       }
@@ -786,20 +787,22 @@ router.get("/return", async (req, res) => {
 
       if (details.status === "failed") {
         const failed = await atomicFail(topup.id);
-        if (failed) await notifyTopupStatus(topup, "failed");
-
+        if (failed) {
+          await notifyTopupStatus(topup, "failed");
+        }
         res.redirect(
           `${frontendBase}/wallet?topup=${topup.id}&result=failed`
         );
-
-        const userDoc = await firestoreDb
-          .collection("users")
-          .doc(topup.userId)
-          .get();
-        if (userDoc.exists) {
-          const u = userDoc.data() as any;
-          if (u?.email) {
-            await sendTopupEmailWithHistory(topup, u, "failed");
+        if (failed) {
+          const userDoc = await firestoreDb
+            .collection("users")
+            .doc(topup.userId)
+            .get();
+          if (userDoc.exists) {
+            const u = userDoc.data() as any;
+            if (u?.email) {
+              await sendTopupEmailWithHistory(topup, u, "failed");
+            }
           }
         }
         return;
@@ -846,23 +849,21 @@ router.get("/return", async (req, res) => {
     }
 
     if (providerStatus === "failed") {
-      await firestoreDb.collection("topups").doc(topup.id).update({
-        status: "failed",
-        updatedAt: new Date().toISOString(),
-      });
-
+      const failed = await atomicFail(topup.id);
+      if (failed) await notifyTopupStatus(topup, "failed");
       res.redirect(
         `${frontendBase}/wallet?topup=${topup.id}&result=failed`
       );
-
-      const userDoc = await firestoreDb
-        .collection("users")
-        .doc(topup.userId)
-        .get();
-      if (userDoc.exists) {
-        const u = userDoc.data() as any;
-        if (u?.email) {
-          await sendTopupEmailWithHistory(topup, u, "failed");
+      if (failed) {
+        const userDoc = await firestoreDb
+          .collection("users")
+          .doc(topup.userId)
+          .get();
+        if (userDoc.exists) {
+          const u = userDoc.data() as any;
+          if (u?.email) {
+            await sendTopupEmailWithHistory(topup, u, "failed");
+          }
         }
       }
       return;
