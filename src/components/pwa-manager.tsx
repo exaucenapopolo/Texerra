@@ -351,7 +351,7 @@ export default function PwaManager() {
             Recevez vos codes directement
           </div>
           <p className="mt-1 text-xs leading-relaxed text-[#75685e]">
-            Activez les notifications pour être averti dès qu’un code SMS est disponible, même lorsque Texerra n’est pas au premier plan.
+            Recevez les codes SMS, les confirmations de recharge et vos suggestions personnalisées, même lorsque Texerra n’est pas au premier plan.
           </p>
           {pushError && <p className="mt-2 text-[11px] leading-relaxed text-red-700">{pushError}</p>}
           {!isWebPushConfigured() && <p className="mt-2 text-[11px] leading-relaxed text-amber-800">La configuration Web Push de Texerra doit être finalisée avant l’activation.</p>}
