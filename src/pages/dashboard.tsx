@@ -17,6 +17,7 @@ import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query";
 import { CURRENCIES, getCurrency } from "../lib/currencies";
 import { isWebPushConfigured, requestTexerraPush, disableTexerraPush } from "../lib/push-notifications";
 import ApiKeyManager from "../components/api-key-manager";
+import { svcIconUrl as officialServiceIconUrl } from "../lib/serviceIcons";
 
 /* ────────────────────────────────────────────────────────────────── */
 /* Palette stricte                                                    */
@@ -116,6 +117,7 @@ const normalizeService = (code: string) => {
   const map: Record<string, string> = {
     wa: "whatsapp", wb: "whatsapp", fb: "facebook", ig: "instagram",
     tg: "telegram", tt: "tiktok", go: "google", am: "amazon",
+    sf: "shein", cy: "cryptodotcom", ou: "outlook", ct: "openai",
     nf: "netflix", pp: "paypal", tw: "x", dc: "discord",
     sp: "spotify", ub: "uber", ms: "microsoft", ap: "apple",
     sn: "snapchat", li: "linkedin", yt: "youtube", rd: "reddit",
@@ -138,8 +140,7 @@ function svcIconUrl(code: string | null | undefined, overrideUrl?: string | null
   if (overrideUrl) return overrideUrl;
   if (!code) return null;
   const normalized = normalizeService(code);
-  const color = ICON_COLORS[normalized] ?? "555555";
-  return `https://cdn.simpleicons.org/${normalized}/${color}`;
+  return officialServiceIconUrl(normalized);
 }
 
 /* ────────────────────────────────────────────────────────────────── */
