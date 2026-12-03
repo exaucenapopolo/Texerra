@@ -527,8 +527,12 @@ https://www.texerra.site/developers
 Lorsque vous êtes prêt, connectez-vous à votre tableau de bord Texerra et ouvrez la section « Clé API » pour générer votre clé privée. Gardez cette clé côté serveur et ne l’exposez jamais dans le code visible par les visiteurs de votre plateforme.
 
 Notre équipe peut vous accompagner dans la compréhension de l’API et les premières étapes de votre intégration. Vous pouvez simplement répondre à cet e-mail pour nous présenter votre projet.`,
-    notificationTitle: () => "Découvrez le programme partenaire API Texerra",
-    notificationBody: () => "Créez votre propre site ou application connecté à Texerra : consultez les services et les prix, passez des commandes et suivez les SMS. Découvrez la documentation, puis générez votre clé privée depuis votre tableau de bord.",
+    notificationTitle: (name) => `Programme partenaire API · ${name}`,
+    notificationBody: (name, profile) => `Bonjour ${name}, nous vous invitons à découvrir l’API Texerra pour créer votre propre site ou application connecté à notre catalogue de numéros et de SMS.
+
+${contactProfileFacts(profile)}
+
+Consultez la documentation et les étapes d’intégration. Vous pourrez ensuite générer votre propre clé privée depuis votre tableau de bord. Votre clé et votre portefeuille restent personnels.`,
   },
   {
     id: "commercial", group: "general", label: "Invitation à devenir partenaire commercial",
