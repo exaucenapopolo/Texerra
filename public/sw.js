@@ -1,12 +1,12 @@
 /* Texerra — service worker. Private API responses are never cached. */
 const CACHE_PREFIX = "texerra-app-";
-const CACHE_NAME = CACHE_PREFIX + "shell-v3";
+const CACHE_NAME = CACHE_PREFIX + "shell-v4";
 const SHELL_URL = new URL("./", self.registration.scope).href;
 const OFFLINE_URL = new URL("offline.html", self.registration.scope).href;
 const PRECACHE_URLS = [
   SHELL_URL,
   new URL("manifest.webmanifest", self.registration.scope).href,
-  new URL("app-icon.svg", self.registration.scope).href,
+  new URL("logo-full.png", self.registration.scope).href,
   new URL("pwa/icons/app-192.png", self.registration.scope).href,
   new URL("pwa/icons/app-512.png", self.registration.scope).href,
   new URL("pwa/shortcuts/order-192.png", self.registration.scope).href,

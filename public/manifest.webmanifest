@@ -32,12 +32,6 @@
       "purpose": "any"
     },
     {
-      "src": "/app-icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    },
-    {
       "src": "/logo-full.png",
       "sizes": "1080x1080",
       "type": "image/png",
@@ -93,5 +87,6 @@
         }
       ]
     }
-  ]
+  ],
+  "prefer_related_applications": false
 }
