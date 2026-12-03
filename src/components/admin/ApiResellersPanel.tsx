@@ -23,6 +23,8 @@ type ApiReseller = {
   cancelledApiOrders: number;
   failedApiOrders: number;
   apiSpentEur: number;
+  apiGrossVolumeEur: number;
+  activeApiAmountEur: number;
   lastApiOrderAt: string | null;
   status: "active_reseller" | "integrated_no_orders" | "generated_not_used" | "revoked";
 };
@@ -46,6 +48,7 @@ type DashboardData = {
     apiOrders: number;
     completedApiOrders: number;
     apiSpentEur: number;
+    apiGrossVolumeEur: number;
     trackedKeyRecords: number;
   };
   resellers: ApiReseller[];
@@ -182,12 +185,13 @@ export default function ApiResellersPanel({ token }: { token: string | null }) {
         <p className="py-4 text-sm text-muted-foreground">Chargement des comptes API…</p>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
             <Metric label="Comptes avec clé" value={summary?.totalKeyOwners ?? 0} icon={<Users className="h-4 w-4" />} />
             <Metric label="Clés actives" value={summary?.activeKeys ?? 0} icon={<KeyRound className="h-4 w-4" />} />
             <Metric label="API déjà utilisée" value={summary?.usedKeys ?? 0} icon={<Activity className="h-4 w-4" />} />
             <Metric label="Revendeurs avec commandes" value={summary?.resellersWithOrders ?? 0} icon={<ShoppingBag className="h-4 w-4" />} />
             <Metric label="Commandes API réussies" value={summary?.completedApiOrders ?? 0} icon={<CheckCircle2 className="h-4 w-4" />} />
+            <Metric label="Achats réussis (€)" value={Number(summary?.apiSpentEur ?? 0).toFixed(2)} icon={<Wallet className="h-4 w-4" />} />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-4 py-3">
             <div className="text-xs text-slate-600">
@@ -195,7 +199,7 @@ export default function ApiResellersPanel({ token }: { token: string | null }) {
             </div>
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800">
               <Wallet className="h-4 w-4 text-emerald-700" />
-              Volume des commandes : {Number(summary?.apiSpentEur ?? 0).toFixed(2)} €
+              Volume brut des commandes : {Number(summary?.apiGrossVolumeEur ?? 0).toFixed(2)} €
             </div>
           </div>
 
@@ -208,7 +212,7 @@ export default function ApiResellersPanel({ token }: { token: string | null }) {
               <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher un nom, e-mail ou préfixe…" className="w-full sm:w-72 rounded-lg border px-3 py-2 text-xs" />
             </div>
             <div className="overflow-x-auto rounded-xl border">
-              <table className="w-full min-w-[1080px] text-xs">
+              <table className="w-full min-w-[1220px] text-xs">
                 <thead className="bg-slate-50 text-slate-600">
                   <tr>
                     <th className="p-3 text-left">Compte</th>
@@ -218,7 +222,9 @@ export default function ApiResellersPanel({ token }: { token: string | null }) {
                     <th className="p-3 text-right">Commandes</th>
                     <th className="p-3 text-right">Réussies</th>
                     <th className="p-3 text-right">En cours</th>
-                    <th className="p-3 text-right">Volume (€)</th>
+                    <th className="p-3 text-right">Annulées</th>
+                    <th className="p-3 text-right">Achats réussis (€)</th>
+                    <th className="p-3 text-right">Volume brut (€)</th>
                     <th className="p-3 text-left">Dernière commande</th>
                   </tr>
                 </thead>
@@ -242,12 +248,14 @@ export default function ApiResellersPanel({ token }: { token: string | null }) {
                         <td className="p-3 text-right font-semibold">{item.apiOrderCount}</td>
                         <td className="p-3 text-right text-emerald-700 font-semibold">{item.successfulApiOrders}</td>
                         <td className="p-3 text-right">{item.activeApiOrders}</td>
+                        <td className="p-3 text-right">{item.cancelledApiOrders}</td>
                         <td className="p-3 text-right font-semibold">{Number(item.apiSpentEur || 0).toFixed(2)}</td>
+                        <td className="p-3 text-right">{Number(item.apiGrossVolumeEur || 0).toFixed(2)}</td>
                         <td className="p-3 whitespace-nowrap text-slate-600">{dateLabel(item.lastApiOrderAt)}</td>
                       </tr>
                     );
                   })}
-                  {!filteredResellers.length && <tr><td colSpan={9} className="p-6 text-center text-muted-foreground">Aucun compte avec une clé API pour le moment.</td></tr>}
+                  {!filteredResellers.length && <tr><td colSpan={10} className="p-6 text-center text-muted-foreground">Aucun compte avec une clé API pour le moment.</td></tr>}
                 </tbody>
               </table>
             </div>
