@@ -28,6 +28,9 @@ export default function PwaManager() {
   const { user } = useAuth();
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const [showInstall, setShowInstall] = useState(false);
+  const [installDetectionComplete, setInstallDetectionComplete] = useState(false);
+  const [installStepCompleted, setInstallStepCompleted] = useState(false);
+  const [pushPromptPending, setPushPromptPending] = useState(false);
   const [showUpdate, setShowUpdate] = useState(false);
   const [isIos, setIsIos] = useState(false);
   const [iosHelpOpen, setIosHelpOpen] = useState(false);
@@ -36,6 +39,7 @@ export default function PwaManager() {
   const [pushError, setPushError] = useState("");
   const waitingWorker = useRef<ServiceWorker | null>(null);
   const reloadAfterUpdate = useRef(false);
+  const installOfferDetected = useRef(false);
 
   useEffect(() => {
     const standalone =
@@ -46,14 +50,27 @@ export default function PwaManager() {
       /iphone|ipad|ipod/i.test(navigator.userAgent) ||
       (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
-    if (iosDevice && !standalone) {
+    if (standalone) {
+      setInstallDetectionComplete(true);
+      setInstallStepCompleted(true);
+    } else if (iosDevice) {
       setIsIos(true);
+      setInstallDetectionComplete(true);
       if (!wasDismissed()) setShowInstall(true);
+      else setInstallStepCompleted(true);
     }
 
     const onBeforeInstallPrompt = (event: Event) => {
       event.preventDefault();
-      if (wasDismissed() || standalone) return;
+      if (standalone) return;
+      installOfferDetected.current = true;
+      setInstallDetectionComplete(true);
+      if (wasDismissed()) {
+        setInstallStepCompleted(true);
+        return;
+      }
+      setInstallStepCompleted(false);
+      setShowPushPrompt(false);
       setInstallPrompt(event as InstallPromptEvent);
       setShowInstall(true);
     };
@@ -61,7 +78,17 @@ export default function PwaManager() {
     const onAppInstalled = () => {
       setShowInstall(false);
       setInstallPrompt(null);
+      setInstallStepCompleted(true);
     };
+
+    // Certains navigateurs ne déclenchent pas beforeinstallprompt :
+    // dans ce cas, on passe directement à l'étape notifications après détection.
+    const installDetectionTimer = window.setTimeout(() => {
+      if (!installOfferDetected.current && !iosDevice && !standalone) {
+        setInstallDetectionComplete(true);
+        setInstallStepCompleted(true);
+      }
+    }, 1800);
 
     const onControllerChange = () => {
       if (reloadAfterUpdate.current) window.location.reload();
@@ -152,6 +179,7 @@ export default function PwaManager() {
       window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt as EventListener);
       window.removeEventListener("appinstalled", onAppInstalled);
       window.removeEventListener("resize", applyHubspotPosition);
+      window.clearTimeout(installDetectionTimer);
       hubspotDomObserver.disconnect();
       hubspotStyleObserver?.disconnect();
       if ("serviceWorker" in navigator) {
@@ -163,39 +191,67 @@ export default function PwaManager() {
   useEffect(() => {
     let cancelled = false;
     let stopForeground: (() => void) | undefined;
-    if (!user) { setShowPushPrompt(false); return; }
+    if (!user) {
+      setShowPushPrompt(false);
+      setPushPromptPending(false);
+      return;
+    }
     const initialise = async () => {
       try {
         stopForeground = await listenForForegroundPush();
-        if (cancelled || !("Notification" in window) || Notification.permission === "denied") return;
+        if (cancelled || !("Notification" in window)) return;
+        if (Notification.permission === "denied") {
+          setPushPromptPending(false);
+          return;
+        }
         if (Notification.permission === "granted") {
+          setPushPromptPending(false);
           await syncExistingTexerraPush().catch((error) => console.warn("[PWA] Push device sync skipped:", error));
           return;
         }
-        if (!cancelled && !wasPushDismissed()) setShowPushPrompt(true);
+        if (!cancelled && !wasPushDismissed()) setPushPromptPending(true);
       } catch {
-        // The user can still manage push settings in the profile screen.
+        // Le profil reste disponible pour gérer les préférences de notifications.
       }
     };
     initialise();
     return () => { cancelled = true; stopForeground?.(); };
   }, [user]);
 
+  useEffect(() => {
+    if (!user || !pushPromptPending || !installDetectionComplete || !installStepCompleted || showInstall) return;
+    if ("Notification" in window && Notification.permission === "default" && !wasPushDismissed()) {
+      setShowPushPrompt(true);
+    }
+  }, [user, pushPromptPending, installDetectionComplete, installStepCompleted, showInstall]);
+
+  const completeInstallStep = () => {
+    setShowInstall(false);
+    setInstallStepCompleted(true);
+  };
+
   const installApp = async () => {
     if (isIos) {
-      setIosHelpOpen((current) => !current);
+      setIosHelpOpen(true);
       return;
     }
 
-    if (!installPrompt) return;
+    if (!installPrompt) {
+      completeInstallStep();
+      return;
+    }
     try {
       await installPrompt.prompt();
-      await installPrompt.userChoice;
+      const choice = await installPrompt.userChoice;
+      // L'étape suivante est proposée après la fermeture de la boîte native.
+      if (choice.outcome === "accepted" || choice.outcome === "dismissed") {
+        completeInstallStep();
+      }
     } catch {
-      // Le navigateur peut fermer ou refuser la boîte de dialogue d’installation.
+      // Même si le navigateur ferme son dialogue avec une erreur, on garde un parcours accessible.
+      completeInstallStep();
     } finally {
       setInstallPrompt(null);
-      setShowInstall(false);
     }
   };
 
@@ -205,12 +261,13 @@ export default function PwaManager() {
     } catch {
       // Le stockage local peut être indisponible en navigation privée.
     }
-    setShowInstall(false);
+    completeInstallStep();
   };
 
   const dismissPushPrompt = () => {
     try { window.localStorage.setItem(PUSH_DISMISS_KEY, String(Date.now())); } catch { /* optional storage */ }
     setShowPushPrompt(false);
+    setPushPromptPending(false);
   };
 
   const activatePush = async () => {
@@ -219,6 +276,7 @@ export default function PwaManager() {
     try {
       await requestTexerraPush();
       setShowPushPrompt(false);
+      setPushPromptPending(false);
       try { window.localStorage.removeItem(PUSH_DISMISS_KEY); } catch { /* optional storage */ }
     } catch (error) {
       setPushError(error instanceof Error ? error.message : "Impossible d’activer les notifications.");
@@ -263,16 +321,16 @@ export default function PwaManager() {
         </motion.div>
       )}
 
-      {!showUpdate && (showInstall || showPushPrompt) && (
+      {!showUpdate && showInstall && (
         <motion.div
-          key="texerra-install-push"
+          key="texerra-install"
           initial={{ opacity: 0, y: 16, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 10, scale: 0.98 }}
           transition={{ duration: 0.2 }}
           className="app-pwa-prompt"
           role="dialog"
-          aria-label="Installer Texerra et activer les notifications"
+          aria-label="Installer Texerra"
         >
           {showInstall && (
             <div className="flex min-w-0 items-start gap-3">
@@ -285,9 +343,18 @@ export default function PwaManager() {
                   {isIos ? "Sur iPhone ou iPad, ouvrez le menu Partager puis choisissez « Sur l’écran d’accueil »." : "Installez Texerra sur votre appareil pour retrouver votre espace depuis l’écran d’accueil."}
                 </p>
                 {isIos && iosHelpOpen && (
-                  <p className="mt-2 rounded-lg bg-[#faf4ee] p-2 text-[11px] leading-relaxed text-[#75685e]">
-                    1. Touchez l’icône Partager dans Safari. 2. Faites défiler les options. 3. Sélectionnez « Sur l’écran d’accueil », puis confirmez.
-                  </p>
+                  <>
+                    <p className="mt-2 rounded-lg bg-[#faf4ee] p-2 text-[11px] leading-relaxed text-[#75685e]">
+                      1. Touchez l’icône Partager dans Safari. 2. Faites défiler les options. 3. Sélectionnez « Sur l’écran d’accueil », puis confirmez.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={completeInstallStep}
+                      className="mt-2 text-xs font-bold text-[#b9562d] underline underline-offset-2"
+                    >
+                      Continuer vers les notifications
+                    </button>
+                  </>
                 )}
               </div>
               <button type="button" onClick={dismissInstall} aria-label="Fermer" className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#9a9187] transition-colors hover:bg-[#f4eee8] hover:text-[#51473f]">
@@ -295,33 +362,43 @@ export default function PwaManager() {
               </button>
             </div>
           )}
-          {showPushPrompt && (
-            <div className="mt-3 rounded-xl border border-[#e5d9cb] bg-[#faf5ed] p-3">
-              <div className="flex items-center gap-2 text-sm font-extrabold text-[#29231f]">
-                <BellRing className="h-4 w-4 text-[#b9562d]" />
-                Recevez vos codes directement
-              </div>
-              <p className="mt-1 text-xs leading-relaxed text-[#75685e]">
-                Activez les notifications pour être averti dès qu’un code SMS est disponible, même lorsque Texerra n’est pas au premier plan.
-              </p>
-              {pushError && <p className="mt-2 text-[11px] leading-relaxed text-red-700">{pushError}</p>}
-              {!isWebPushConfigured() && <p className="mt-2 text-[11px] leading-relaxed text-amber-800">La configuration Web Push de Texerra doit être finalisée avant l’activation.</p>}
-              <div className="mt-3 flex items-center justify-between gap-3">
-                <button type="button" onClick={dismissPushPrompt} className="px-2 py-2 text-xs font-semibold text-[#94877b]">Plus tard</button>
-                <button type="button" onClick={activatePush} disabled={pushBusy || !isWebPushConfigured()} className="inline-flex items-center gap-2 rounded-xl bg-[#c55a34] px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">
-                  {pushBusy ? "Activation…" : "Activer les notifications"} <BellRing className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          )}
-          {showInstall && (
-            <div className="mt-3 flex items-center justify-between gap-3">
-              <button type="button" onClick={dismissInstall} className="px-2 py-2 text-xs font-semibold text-[#94877b]">Plus tard pour l’installation</button>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <button type="button" onClick={dismissInstall} className="px-2 py-2 text-xs font-semibold text-[#94877b]">Plus tard</button>
+            {!isIos || !iosHelpOpen ? (
               <button type="button" onClick={installApp} className="inline-flex items-center gap-2 rounded-xl bg-[#c55a34] px-4 py-2.5 text-xs font-bold text-white">
-                {isIos ? "Comment installer" : "Installer"} <Download className="h-3.5 w-3.5" />
+                {isIos ? "Comment installer" : "Installer l’application"} <Download className="h-3.5 w-3.5" />
               </button>
-            </div>
-          )}
+            ) : null}
+          </div>
+        </motion.div>
+      )}
+
+      {!showUpdate && !showInstall && showPushPrompt && (
+        <motion.div
+          key="texerra-push"
+          initial={{ opacity: 0, y: 16, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: 10, scale: 0.98 }}
+          transition={{ duration: 0.2 }}
+          className="app-pwa-prompt"
+          role="dialog"
+          aria-label="Autoriser les notifications Texerra"
+        >
+          <div className="flex items-center gap-2 text-sm font-extrabold text-[#29231f]">
+            <BellRing className="h-4 w-4 text-[#b9562d]" />
+            Recevez vos codes directement
+          </div>
+          <p className="mt-1 text-xs leading-relaxed text-[#75685e]">
+            Activez les notifications pour être averti dès qu’un code SMS est disponible, même lorsque Texerra n’est pas au premier plan.
+          </p>
+          {pushError && <p className="mt-2 text-[11px] leading-relaxed text-red-700">{pushError}</p>}
+          {!isWebPushConfigured() && <p className="mt-2 text-[11px] leading-relaxed text-amber-800">La configuration Web Push de Texerra doit être finalisée avant l’activation.</p>}
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <button type="button" onClick={dismissPushPrompt} className="px-2 py-2 text-xs font-semibold text-[#94877b]">Plus tard</button>
+            <button type="button" onClick={activatePush} disabled={pushBusy || !isWebPushConfigured()} className="inline-flex items-center gap-2 rounded-xl bg-[#c55a34] px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">
+              {pushBusy ? "Activation…" : "Autoriser les notifications"} <BellRing className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </motion.div>
       )}
 

@@ -115,6 +115,7 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [growthPercent, setGrowthPercent] = useState("10");
+  const [customGrowthPercent, setCustomGrowthPercent] = useState("35");
   const [proposal, setProposal] = useState<{
     previousMonth: string;
     actual: MonthlyMetrics;
@@ -197,9 +198,16 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
   }
 
   async function generateProposal() {
-    const percent = Number(growthPercent);
-    if (![10, 20].includes(percent)) {
-      setError("Choisis une progression de 10 % ou de 20 %.");
+    const percent = growthPercent === "custom"
+      ? Number(customGrowthPercent.trim().replace(",", "."))
+      : Number(growthPercent);
+    if (
+      (growthPercent === "custom" && !customGrowthPercent.trim()) ||
+      !Number.isFinite(percent) ||
+      percent <= 0 ||
+      percent > 100
+    ) {
+      setError("Saisis un pourcentage valide compris entre 1 et 100 %.");
       return;
     }
     setProposalLoading(true);
@@ -309,16 +317,44 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
         <div className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-orange-100 bg-white p-3">
           <div className="flex flex-wrap items-end gap-3">
             <label className="block space-y-1">
-              <span className="block text-xs font-medium text-slate-600">Progression proposée</span>
+              <span className="block text-xs font-medium text-slate-600">Progression proposée (jusqu’à 100 %)</span>
               <select
                 value={growthPercent}
-                onChange={(event) => setGrowthPercent(event.target.value)}
+                onChange={(event) => {
+                  setGrowthPercent(event.target.value);
+                  setProposal(null);
+                }}
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               >
-                <option value="10">+10 % par rapport au mois passé</option>
-                <option value="20">+20 % par rapport au mois passé</option>
+                {Array.from({ length: 20 }, (_, index) => (index + 1) * 5).map((percent) => (
+                  <option key={percent} value={String(percent)}>+{percent} %</option>
+                ))}
+                <option value="custom">Personnaliser le pourcentage…</option>
               </select>
             </label>
+            {growthPercent === "custom" && (
+              <label className="block space-y-1">
+                <span className="block text-xs font-medium text-slate-600">Pourcentage personnalisé (1 à 100 %)</span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="1"
+                    max="100"
+                    step="0.1"
+                    inputMode="decimal"
+                    value={customGrowthPercent}
+                    onChange={(event) => {
+                      setCustomGrowthPercent(event.target.value);
+                      setProposal(null);
+                    }}
+                    onFocus={(event) => event.currentTarget.select()}
+                    className="w-32 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
+                    aria-label="Pourcentage personnalisé"
+                  />
+                  <span className="text-sm text-slate-500">%</span>
+                </div>
+              </label>
+            )}
             <button
               type="button"
               onClick={() => void generateProposal()}
