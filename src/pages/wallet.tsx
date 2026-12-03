@@ -1170,19 +1170,31 @@ export default function WalletPage() {
     },
   });
 
-  const [customAmount, setCustomAmount] = usePersistentState<string>("wallet:custom-amount", "");
-  const [selectedAmount, setSelectedAmount] = usePersistentState<number | null>("wallet:selected-amount", null);
-  const [pendingTopupId, setPendingTopupId] = useState<string>("");
-  const [checkoutUrl, setCheckoutUrl] = useState<string>("");
-  const [savedStep, setSavedStep] = usePersistentState<"select" | "details">("wallet:step", "select");
-  const [step, setStep] = useState<"select" | "details" | "pending" | "success" | "failed">(() => savedStep);
-  const [forceChecking, setForceChecking] = useState(false);
-  const [forceCheckMsg, setForceCheckMsg] = useState<{ type: "info" | "error"; text: string } | null>(null);
-  const [form, setForm] = useState({ name: "", email: "", mobile: "" });
-
-  /* ── Clé utilisateur (pour préférences persistantes) ── */
+  /* Clés de brouillon distinctes par compte pour éviter de mélanger deux utilisateurs. */
   const userKey = user?.uid || user?.email || me?.email || "guest";
   const methodStorageKey = `${PAYMENT_METHOD_STORAGE_PREFIX}${userKey}`;
+  const walletDraftKey = `texerra:wallet:draft:${userKey}`;
+  const pendingTopupStorageKey = `texerra:wallet:pending:${userKey}`;
+
+  const [customAmount, setCustomAmount] = usePersistentState<string>("wallet:custom-amount", "");
+  const [selectedAmount, setSelectedAmount] = usePersistentState<number | null>("wallet:selected-amount", null);
+  const [pendingTopupId, setPendingTopupId] = useState<string>(() => {
+    try { return localStorage.getItem(pendingTopupStorageKey) || ""; } catch { return ""; }
+  });
+  const [checkoutUrl, setCheckoutUrl] = useState<string>("");
+  const [savedStep, setSavedStep] = usePersistentState<"select" | "details">("wallet:step", "select");
+  const [step, setStep] = useState<"select" | "details" | "pending" | "success" | "failed">(() =>
+    pendingTopupId ? "pending" : savedStep
+  );
+  const [forceChecking, setForceChecking] = useState(false);
+  const [forceCheckMsg, setForceCheckMsg] = useState<{ type: "info" | "error"; text: string } | null>(null);
+  const [form, setForm] = useState(() => {
+    try {
+      const saved = localStorage.getItem(walletDraftKey);
+      if (saved) return JSON.parse(saved) as { name: string; email: string; mobile: string };
+    } catch {}
+    return { name: "", email: "", mobile: "" };
+  });
 
   /* ── Méthode UI, persistée PAR utilisateur ── */
   const [paymentMethod, setPaymentMethod] = useState<UiPaymentMethod>(() => {
@@ -1221,6 +1233,17 @@ export default function WalletPage() {
     }
     try { localStorage.setItem(methodStorageKey, paymentMethod); } catch {}
   }, [paymentMethod, userKey, methodStorageKey]);
+
+  useEffect(() => {
+    try {
+      if (pendingTopupId) localStorage.setItem(pendingTopupStorageKey, pendingTopupId);
+      else localStorage.removeItem(pendingTopupStorageKey);
+    } catch {}
+  }, [pendingTopupId, pendingTopupStorageKey]);
+
+  useEffect(() => {
+    try { localStorage.setItem(walletDraftKey, JSON.stringify(form)); } catch {}
+  }, [walletDraftKey, form]);
 
   const accent = getAccent(paymentMethod);
   const isCardMethod = paymentMethod !== "mobile_money";
@@ -1432,6 +1455,7 @@ export default function WalletPage() {
   const handleReset = () => {
     setStep("select");
     setPendingTopupId("");
+    try { localStorage.removeItem(pendingTopupStorageKey); } catch {}
     setCheckoutUrl("");
     setSelectedAmount(null);
     setCustomAmount("");
