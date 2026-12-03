@@ -1174,7 +1174,8 @@ export default function WalletPage() {
   const [selectedAmount, setSelectedAmount] = usePersistentState<number | null>("wallet:selected-amount", null);
   const [pendingTopupId, setPendingTopupId] = useState<string>("");
   const [checkoutUrl, setCheckoutUrl] = useState<string>("");
-  const [step, setStep] = useState<"select" | "details" | "pending" | "success" | "failed">("select");
+  const [savedStep, setSavedStep] = usePersistentState<"select" | "details">("wallet:step", "select");
+  const [step, setStep] = useState<"select" | "details" | "pending" | "success" | "failed">(() => savedStep);
   const [forceChecking, setForceChecking] = useState(false);
   const [forceCheckMsg, setForceCheckMsg] = useState<{ type: "info" | "error"; text: string } | null>(null);
   const [form, setForm] = useState({ name: "", email: "", mobile: "" });
@@ -1310,6 +1311,10 @@ export default function WalletPage() {
       mobile: f.mobile || me?.phone || "",
     }));
   }, [me, user]);
+
+  useEffect(() => {
+    if (step === "select" || step === "details") setSavedStep(step);
+  }, [step, setSavedStep]);
 
   const amount = selectedAmount ?? (customAmount ? parseFloat(customAmount) : null);
 
