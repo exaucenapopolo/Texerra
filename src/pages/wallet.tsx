@@ -9,6 +9,7 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query";
 import { useAuth } from "../lib/auth-context";
+import { usePersistentState } from "../lib/offline-persistence";
 import { useAppShellBackAction } from "../components/layout";
 import { SimCardGlyph } from "../components/service-mark";
 import { getCurrency, formatLocalAmount, TEXERRA_FX } from "../lib/currencies";
@@ -1169,8 +1170,8 @@ export default function WalletPage() {
     },
   });
 
-  const [customAmount, setCustomAmount] = useState("");
-  const [selectedAmount, setSelectedAmount] = useState<number | null>(null);
+  const [customAmount, setCustomAmount] = usePersistentState<string>("wallet:custom-amount", "");
+  const [selectedAmount, setSelectedAmount] = usePersistentState<number | null>("wallet:selected-amount", null);
   const [pendingTopupId, setPendingTopupId] = useState<string>("");
   const [checkoutUrl, setCheckoutUrl] = useState<string>("");
   const [step, setStep] = useState<"select" | "details" | "pending" | "success" | "failed">("select");
