@@ -111,6 +111,9 @@ export default function ApiResellersPanel({ token }: { token: string | null }) {
 
   useEffect(() => {
     void load();
+    const handleInvitationSent = () => { void load(true); };
+    window.addEventListener("texerra:api-reseller-invitation-sent", handleInvitationSent);
+    return () => window.removeEventListener("texerra:api-reseller-invitation-sent", handleInvitationSent);
   }, [load]);
 
   const filteredResellers = useMemo(() => {
