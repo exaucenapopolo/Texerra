@@ -33,9 +33,9 @@
       "url": "/order",
       "icons": [
         {
-          "src": "/pwa/shortcuts/order.svg",
+          "src": "/pwa/shortcuts/order-192.png",
           "sizes": "192x192",
-          "type": "image/svg+xml"
+          "type": "image/png"
         }
       ]
     },
@@ -45,9 +45,9 @@
       "url": "/wallet",
       "icons": [
         {
-          "src": "/pwa/shortcuts/wallet.svg",
+          "src": "/pwa/shortcuts/wallet-192.png",
           "sizes": "192x192",
-          "type": "image/svg+xml"
+          "type": "image/png"
         }
       ]
     },
@@ -57,9 +57,9 @@
       "url": "/dashboard?section=history#order-history",
       "icons": [
         {
-          "src": "/pwa/shortcuts/history.svg",
+          "src": "/pwa/shortcuts/history-192.png",
           "sizes": "192x192",
-          "type": "image/svg+xml"
+          "type": "image/png"
         }
       ]
     },
@@ -69,9 +69,9 @@
       "url": "/developers",
       "icons": [
         {
-          "src": "/pwa/shortcuts/api.svg",
+          "src": "/pwa/shortcuts/api-192.png",
           "sizes": "192x192",
-          "type": "image/svg+xml"
+          "type": "image/png"
         }
       ]
     }
