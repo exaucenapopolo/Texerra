@@ -33,6 +33,18 @@ export async function listenForForegroundPush(): Promise<() => void> {
       const data = payload.data ?? {};
       toast(data.title || "Texerra SMS", {
         description: data.body || "Une nouvelle notification est disponible.",
+        action: {
+          label: "Ouvrir",
+          onClick: () => {
+            try {
+              const target = new URL(String(data.url || "/dashboard"), window.location.origin);
+              if (target.origin !== window.location.origin) return;
+              window.location.assign(target.pathname + target.search + target.hash);
+            } catch {
+              window.location.assign("/dashboard");
+            }
+          },
+        },
       });
       window.dispatchEvent(new CustomEvent("texerra:push-received", { detail: data }));
     });
