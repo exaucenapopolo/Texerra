@@ -2044,6 +2044,7 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
       latestKeyPrefix: string;
       latestKeyCreatedAt: string | null;
       latestKeyRevokedAt: string | null;
+      latestKeyLastUsedAt: string | null;
       lastApiRequestAt: string | null;
       everUsed: boolean;
     };
@@ -2064,6 +2065,7 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
           latestKeyPrefix: String(data.keyPrefix ?? ""),
           latestKeyCreatedAt: createdAt,
           latestKeyRevokedAt: data.revokedAt ? String(data.revokedAt) : null,
+          latestKeyLastUsedAt: lastUsedAt,
           lastApiRequestAt: lastUsedAt,
           everUsed: Boolean(lastUsedAt),
         });
@@ -2128,8 +2130,9 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
       };
       const currentHash = String(user.apiKeyHash ?? "");
       const keyActive = Boolean(currentHash && currentHash === key.latestKeyId && !key.latestKeyRevokedAt);
+      const currentKeyUsed = Boolean(keyActive && key.latestKeyLastUsedAt);
       const status = keyActive
-        ? apiOrders.total > 0 ? "active_reseller" : key.everUsed ? "integrated_no_orders" : "generated_not_used"
+        ? apiOrders.total > 0 ? "active_reseller" : currentKeyUsed ? "integrated_no_orders" : "generated_not_used"
         : "revoked";
       totalApiSpent += apiOrders.spentEur;
       totalApiCompleted += apiOrders.completed;
@@ -2145,7 +2148,9 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
         keyRevokedAt: key.latestKeyRevokedAt,
         keyCount: key.keyCount,
         hasEverUsedApi: key.everUsed,
-        lastApiRequestAt: key.lastApiRequestAt,
+        currentKeyUsed,
+        currentKeyLastUsedAt: key.latestKeyLastUsedAt,
+        lastApiRequestAt: key.latestKeyLastUsedAt ?? key.lastApiRequestAt,
         apiOrderCount: apiOrders.total,
         successfulApiOrders: apiOrders.completed,
         activeApiOrders: apiOrders.active,
@@ -2180,7 +2185,7 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
     }));
 
     const activeKeys = resellers.filter((item) => item.keyActive).length;
-    const usedKeys = resellers.filter((item) => item.hasEverUsedApi).length;
+    const usedKeys = resellers.filter((item) => item.currentKeyUsed).length;
     const resellersWithOrders = resellers.filter((item) => item.apiOrderCount > 0).length;
 
     res.json({
