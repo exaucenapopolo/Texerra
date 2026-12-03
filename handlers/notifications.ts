@@ -234,129 +234,139 @@ function pickOffer(prices: any, orders: any[]) {
   return available[0];
 }
 
+function getDoualaDateKey(date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Douala", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(date);
+}
+
 router.post("/scheduled/retention", async (req: Request, res: Response) => {
   if (!isAuthorizedSchedule(req)) { res.status(401).json({ error: "Unauthorized" }); return; }
 
-  const pricePromise = getCachedPrices().catch((error) => {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const today = getDoualaDateKey(now);
+  const pricesPromise = getCachedPrices().catch((error) => {
     console.error("[notifications] Could not fetch current provider prices:", error);
     return null;
   });
-  // Parcours paginé et équitable : un gros compte ne laisse pas toujours
-  // les mêmes 150 premiers utilisateurs recevoir les rappels.
   const usersRef = firestoreDb.collection("users");
-  const retentionStateRef = firestoreDb.collection("notification_jobs").doc("daily-retention");
-  const retentionState = await retentionStateRef.get();
-  const cursorId = String(retentionState.data()?.lastUserId ?? "");
-  let usersQuery = usersRef
-    .where("notificationPreferences.pushEnabled", "==", true)
-    .orderBy(FieldPath.documentId())
-    .limit(150);
-
+  const jobRef = firestoreDb.collection("notification_jobs").doc("daily-retention");
+  const jobSnap = await jobRef.get();
+  const cursorId = String(jobSnap.data()?.lastUserId ?? "");
+  const baseQuery = () => usersRef.orderBy(FieldPath.documentId()).limit(150);
+  let query = baseQuery();
   if (cursorId) {
     const cursorDoc = await usersRef.doc(cursorId).get();
-    if (cursorDoc.exists) usersQuery = usersQuery.startAfter(cursorDoc);
+    if (cursorDoc.exists) query = query.startAfter(cursorDoc);
   }
+  let users = await query.get();
+  if (users.empty && cursorId) users = await baseQuery().get();
+  const prices = await pricesPromise;
 
-  let users = await usersQuery.get();
-  if (users.empty && cursorId) {
-    usersQuery = usersRef
-      .where("notificationPreferences.pushEnabled", "==", true)
-      .orderBy(FieldPath.documentId())
-      .limit(150);
-    users = await usersQuery.get();
-  }
-
-  const prices = await pricePromise;
-  let sentCount = 0;
+  let inAppCreated = 0;
+  let pushSent = 0;
   let skippedCount = 0;
-  for (const userDoc of users.docs) {
+  let errorCount = 0;
+
+  const processUser = async (userDoc: any) => {
     const user = userDoc.data();
-    const preferences = user.notificationPreferences ?? {};
-    if (preferences.retentionEnabled === false) { skippedCount++; continue; }
+    if (user.notificationPreferences?.retentionEnabled === false) { skippedCount++; return; }
 
-    const lastActive = new Date(user.lastActiveAt ?? user.createdAt ?? 0).getTime();
-    if (Number.isFinite(lastActive) && lastActive > Date.now() - 24 * 60 * 60 * 1000) { skippedCount++; continue; }
-    const lastSent = new Date(user.retentionLastSentAt ?? 0).getTime();
-    if (Number.isFinite(lastSent) && lastSent > Date.now() - 22 * 60 * 60 * 1000) { skippedCount++; continue; }
-
-    const tokenCheck = await userDoc.ref.collection("pushTokens").limit(1).get();
-    if (tokenCheck.empty) { skippedCount++; continue; }
-
-    let recentOrders: any[] = [];
+    let latestOrder: any = null;
     try {
-      const orderSnap = await firestoreDb.collection("orders").where("userId", "==", userDoc.id).get();
-      recentOrders = orderSnap.docs.map((doc) => doc.data()).sort((a, b) =>
-        new Date(b.createdAt ?? 0).getTime() - new Date(a.createdAt ?? 0).getTime()
-      );
+      const orderSnap = await firestoreDb.collection("orders")
+        .where("userId", "==", userDoc.id).orderBy("createdAt", "desc").limit(1).get();
+      latestOrder = orderSnap.empty ? null : orderSnap.docs[0].data();
     } catch (error) {
-      console.error("[notifications] Could not read user orders:", userDoc.id, error);
+      console.error("[notifications] Could not read latest user order:", userDoc.id, error);
     }
 
-    const offer = prices ? pickOffer(prices, recentOrders) : null;
+    const offer = prices ? pickOffer(prices, latestOrder ? [latestOrder] : []) : null;
+    const previousPrice = Number(latestOrder?.priceNum ?? latestOrder?.price ?? NaN);
+    const cheaper = Boolean(offer && Number.isFinite(previousPrice) && offer.price < previousPrice);
     const firstName = String(user.name ?? "").trim().split(/\s+/)[0] || "Bonjour";
-    const openers = [
-      firstName + ", Texerra vous attend.",
-      "De nouveaux besoins de vérification ? " + firstName + ", pensez à Texerra.",
-      firstName + ", votre espace Texerra est toujours prêt.",
-      "Un rappel utile de Texerra, " + firstName + ".",
-    ];
-    const offerText = offer
-      ? " " + offer.service + " est disponible en " + offer.country + " à " + offer.price.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " € actuellement."
-      : " Retrouvez les services de vérification et les pays actuellement disponibles dans votre espace.";
+    const priceText = offer
+      ? (cheaper ? "Bonne nouvelle : " : "") + offer.service + " est disponible en " + offer.country + " à " + offer.price.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €" + (cheaper ? ", à un tarif inférieur à celui de votre dernière commande." : " actuellement.")
+      : "Découvrez les services, les pays et les disponibilités actuelles dans le catalogue Texerra.";
     const sequence = Number(user.retentionSequence ?? 0);
-    const bodies = [
-      openers[sequence % 4] + offerText + " Ouvrez l’application pour voir les disponibilités.",
-      openers[(sequence + 1) % 4] + offerText + " Votre prochain numéro vous attend peut-être.",
-      openers[(sequence + 2) % 4] + offerText + " Consultez les stocks et les tarifs actualisés.",
-      openers[(sequence + 3) % 4] + offerText + " Retrouvez WhatsApp, Facebook, Telegram et bien d’autres services.",
+    const messages = [
+      firstName + ", voici votre suggestion Texerra du jour. " + priceText + " Consultez les disponibilités avant votre prochaine commande.",
+      firstName + ", un nouveau besoin de vérification ? " + priceText + " Votre espace Texerra est prêt.",
+      "Un conseil personnalisé pour " + firstName + " : " + priceText + " Retrouvez les services disponibles en quelques instants.",
+      firstName + ", gardez Texerra à portée de main. " + priceText + " Ouvrez le catalogue pour voir les options actuelles.",
     ];
-    const title = offer ? offer.service + " · " + offer.country : "Reprenez avec Texerra SMS";
-    const body = bodies[sequence % 4].slice(0, 480);
+    const title = offer ? offer.service + " · " + offer.country : "Votre conseil Texerra du jour";
+    const message = messages[sequence % messages.length].slice(0, 480);
+    const notificationRef = userDoc.ref.collection("notifications").doc("daily-" + today);
+
+    const created = await firestoreDb.runTransaction(async (transaction) => {
+      const freshUser = await transaction.get(userDoc.ref);
+      const existing = await transaction.get(notificationRef);
+      if (!freshUser.exists || existing.exists) return false;
+      const freshData = freshUser.data() ?? {};
+      if (freshData.notificationPreferences?.retentionEnabled === false || freshData.retentionLastSentDate === today) return false;
+      transaction.set(notificationRef, {
+        id: notificationRef.id, type: "retention", title, message, url: "/order",
+        source: "automatic", read: false, createdAt: nowIso,
+      });
+      transaction.set(userDoc.ref, {
+        retentionLastSentAt: nowIso, retentionLastSentDate: today,
+        retentionSequence: FieldValue.increment(1),
+      }, { merge: true });
+      return true;
+    });
+    if (!created) { skippedCount++; return; }
+    inAppCreated++;
+
+    await recordUserCommunication(userDoc.id, {
+      channel: "in_app", status: "sent", source: "automatic",
+      eventKey: "daily-retention-in-app-" + today, templateId: "daily_retention",
+      subject: title, message, recipient: String(user.email ?? ""),
+      recipientName: String(user.name ?? ""), notificationId: notificationRef.id,
+    }).catch((error) => console.error("[notifications] Daily in-app history error:", error));
 
     try {
-      const result = await sendUserPush(userDoc.id, {
-        title,
-        body,
-        url: "/order",
-        type: "retention",
-        tag: "retention-" + new Date().toISOString().slice(0, 10),
-      });
-      if (!result.successCount) { skippedCount++; continue; }
-
-      const now = new Date().toISOString();
-      const notificationRef = userDoc.ref.collection("notifications").doc();
-      const batch = firestoreDb.batch();
-      batch.set(notificationRef, { id: notificationRef.id, type: "retention", title, message: body, read: false, createdAt: now });
-      batch.set(userDoc.ref, { retentionLastSentAt: now, retentionSequence: FieldValue.increment(1) }, { merge: true });
-      await batch.commit();
-      await recordUserCommunication(userDoc.id, {
-        channel: "push",
-        status: "sent",
-        eventKey: "retention-push-" + now.slice(0, 10),
-        templateId: "retention",
-        subject: title,
-        message: body,
-        recipient: String(userDoc.data()?.email ?? ""),
-        recipientName: String(userDoc.data()?.name ?? ""),
-        notificationId: notificationRef.id,
-        pushSuccessCount: result.successCount,
-        pushFailureCount: result.failureCount,
-      }).catch((historyError) => console.error("[notifications] Retention history error:", historyError));
-      sentCount++;
+      const result = await sendUserPush(userDoc.id, { title, body: message, url: "/order", type: "retention", tag: "retention-" + today });
+      if (result.successCount > 0) {
+        pushSent += result.successCount;
+        await notificationRef.set({ pushSentAt: new Date().toISOString() }, { merge: true });
+        await recordUserCommunication(userDoc.id, {
+          channel: "push", status: "sent", source: "automatic",
+          eventKey: "daily-retention-push-" + today, templateId: "daily_retention",
+          subject: title, message, recipient: String(user.email ?? ""),
+          recipientName: String(user.name ?? ""), notificationId: notificationRef.id,
+          pushSuccessCount: result.successCount, pushFailureCount: result.failureCount,
+        }).catch((error) => console.error("[notifications] Daily push history error:", error));
+      } else if (result.failureCount > 0) {
+        await recordUserCommunication(userDoc.id, {
+          channel: "push", status: "failed", source: "automatic",
+          eventKey: "daily-retention-push-" + today, templateId: "daily_retention",
+          subject: title, message, notificationId: notificationRef.id,
+          pushSuccessCount: 0, pushFailureCount: result.failureCount,
+        }).catch((error) => console.error("[notifications] Daily push failure history error:", error));
+      }
     } catch (error) {
-      console.error("[notifications] Retention send failed:", userDoc.id, error);
-      skippedCount++;
+      console.error("[notifications] Daily push failed:", userDoc.id, error);
+    }
+  };
+
+  for (let index = 0; index < users.docs.length; index += 10) {
+    const results = await Promise.allSettled(users.docs.slice(index, index + 10).map(processUser));
+    for (const result of results) {
+      if (result.status === "rejected") {
+        errorCount++;
+        console.error("[notifications] Daily notification processing failed:", result.reason);
+      }
     }
   }
 
-  if (users.docs.length) {
-    // Avance seulement après avoir traité tout le lot : un timeout ne saute pas les utilisateurs non examinés.
-    await retentionStateRef.set({
-      lastUserId: users.docs[users.docs.length - 1].id,
-      lastRunAt: new Date().toISOString(),
-    }, { merge: true });
+  if (users.docs.length && errorCount === 0) {
+    await jobRef.set({ lastUserId: users.docs[users.docs.length - 1].id, lastRunAt: nowIso, lastRunDate: today }, { merge: true });
+  } else if (users.empty) {
+    await jobRef.set({ lastRunAt: nowIso, lastRunDate: today }, { merge: true });
   }
-  res.json({ ok: true, candidates: users.size, sent: sentCount, skipped: skippedCount, pricesAvailable: Boolean(prices) });
-});
 
+  res.json({ ok: true, date: today, candidates: users.size, inAppCreated, pushSent, skipped: skippedCount, errors: errorCount, pricesAvailable: Boolean(prices) });
+});
 export default router;
