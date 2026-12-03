@@ -2085,10 +2085,13 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
       cancelled: number;
       failed: number;
       spentEur: number;
+      completedSpendEur: number;
+      activeSpendEur: number;
       lastOrderAt: string | null;
     };
     const orderStats = new Map<string, ApiOrderStats>();
     let totalApiSpent = 0;
+    let totalCompletedApiSpend = 0;
     let totalApiCompleted = 0;
 
     for (const doc of apiOrdersSnapshot.docs) {
@@ -2096,7 +2099,7 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
       const userId = String(order.userId ?? "");
       if (!userId) continue;
       const stats = orderStats.get(userId) ?? {
-        total: 0, completed: 0, active: 0, cancelled: 0, failed: 0, spentEur: 0, lastOrderAt: null,
+        total: 0, completed: 0, active: 0, cancelled: 0, failed: 0, spentEur: 0, completedSpendEur: 0, activeSpendEur: 0, lastOrderAt: null,
       };
       stats.total += 1;
       const status = String(order.status ?? "").toLowerCase();
@@ -2106,7 +2109,11 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
       else if (status === "failed") stats.failed += 1;
 
       const price = Number.parseFloat(String(order.priceNum ?? order.price ?? 0));
-      if (Number.isFinite(price) && price > 0) stats.spentEur += price;
+      if (Number.isFinite(price) && price > 0) {
+        stats.spentEur += price;
+        if (status === "completed") stats.completedSpendEur += price;
+        if (status === "active" || status === "processing" || status === "pending_payment") stats.activeSpendEur += price;
+      }
       const createdAt = order.createdAt ? String(order.createdAt) : null;
       if (createdAt && (!stats.lastOrderAt || createdAt > stats.lastOrderAt)) stats.lastOrderAt = createdAt;
       orderStats.set(userId, stats);
@@ -2126,7 +2133,7 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
       const key = keyGroups.get(userId)!;
       const user = usersById.get(userId) ?? {};
       const apiOrders = orderStats.get(userId) ?? {
-        total: 0, completed: 0, active: 0, cancelled: 0, failed: 0, spentEur: 0, lastOrderAt: null,
+        total: 0, completed: 0, active: 0, cancelled: 0, failed: 0, spentEur: 0, completedSpendEur: 0, activeSpendEur: 0, lastOrderAt: null,
       };
       const currentHash = String(user.apiKeyHash ?? "");
       const keyActive = Boolean(currentHash && currentHash === key.latestKeyId && !key.latestKeyRevokedAt);
@@ -2135,6 +2142,7 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
         ? apiOrders.total > 0 ? "active_reseller" : currentKeyUsed ? "integrated_no_orders" : "generated_not_used"
         : "revoked";
       totalApiSpent += apiOrders.spentEur;
+      totalCompletedApiSpend += apiOrders.completedSpendEur;
       totalApiCompleted += apiOrders.completed;
       return {
         userId,
@@ -2156,7 +2164,9 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
         activeApiOrders: apiOrders.active,
         cancelledApiOrders: apiOrders.cancelled,
         failedApiOrders: apiOrders.failed,
-        apiSpentEur: Number(apiOrders.spentEur.toFixed(4)),
+        apiSpentEur: Number(apiOrders.completedSpendEur.toFixed(4)),
+        apiGrossVolumeEur: Number(apiOrders.spentEur.toFixed(4)),
+        activeApiAmountEur: Number(apiOrders.activeSpendEur.toFixed(4)),
         lastApiOrderAt: apiOrders.lastOrderAt,
         status,
       };
@@ -2197,7 +2207,8 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
         resellersWithOrders,
         apiOrders: apiOrdersSnapshot.size,
         completedApiOrders: totalApiCompleted,
-        apiSpentEur: Number(totalApiSpent.toFixed(4)),
+        apiSpentEur: Number(totalCompletedApiSpend.toFixed(4)),
+        apiGrossVolumeEur: Number(totalApiSpent.toFixed(4)),
         trackedKeyRecords: keysSnapshot.size,
       },
       resellers,
