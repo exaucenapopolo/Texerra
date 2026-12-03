@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { FieldPath } from "firebase-admin/firestore";
 import { firestoreDb } from "../lib/firebase-admin.js";
 import crypto from "crypto";
 import { createPaymentLink, verifyPayment } from "../lib/accountpe.js";
@@ -11,6 +12,7 @@ import {
 import * as requireAuthModule from "../lib/requireAuth.js";
 import { sendTopupEmail } from "../lib/mailer.js";
 import { recordUserCommunication } from "../lib/user-communication-history.js";
+import { sendUserPush } from "../lib/push-notifications.js";
 
 const router = Router();
 
@@ -122,6 +124,162 @@ function formatTopup(t: any) {
   };
 }
 
+async function atomicFail(topupId: string): Promise<boolean> {
+  const ref = firestoreDb.collection("topups").doc(topupId);
+  try {
+    return await firestoreDb.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(ref);
+      if (!snapshot.exists || snapshot.data()?.status !== "pending") return false;
+      transaction.update(ref, { status: "failed", failedAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+      return true;
+    });
+  } catch (error) {
+    console.error("[topups] Atomic failure transition error:", topupId, error);
+    return false;
+  }
+}
+
+async function notifyTopupStatus(topup: any, status: "completed" | "failed"): Promise<void> {
+  const userId = String(topup.userId ?? "");
+  const topupId = String(topup.id ?? "");
+  if (!userId || !topupId) return;
+  const amount = Number.parseFloat(String(topup.amountEur ?? 0));
+  const amountLabel = (Number.isFinite(amount) ? amount : 0).toFixed(2).replace(".", ",") + " €";
+  const completed = status === "completed";
+  const title = completed ? "Recharge confirmée" : "Paiement non abouti";
+  const message = completed
+    ? "Votre recharge de " + amountLabel + " a été confirmée et créditée sur votre solde Texerra."
+    : "Votre paiement de " + amountLabel + " n’a pas abouti. Votre solde n’a pas été modifié.";
+  const url = "/wallet?topup=" + encodeURIComponent(topupId) + "&result=" + (completed ? "credited" : "failed");
+  const userRef = firestoreDb.collection("users").doc(userId);
+  const notificationRef = userRef.collection("notifications").doc("topup-" + topupId + "-" + status);
+  const now = new Date().toISOString();
+
+  const created = await firestoreDb.runTransaction(async (transaction) => {
+    const existing = await transaction.get(notificationRef);
+    if (existing.exists) return false;
+    transaction.set(notificationRef, {
+      id: notificationRef.id, type: "topup_status", title, message, url,
+      topupId, status, source: "automatic", read: false, createdAt: now,
+    });
+    return true;
+  });
+  if (!created) return;
+
+  await recordUserCommunication(userId, {
+    channel: "in_app", status: "sent", source: "automatic",
+    eventKey: "topup-in-app-" + topupId + "-" + status,
+    templateId: "topup_" + status, subject: title, message,
+    recipient: String(topup.email ?? ""), recipientName: String(topup.name ?? ""),
+    notificationId: notificationRef.id, topupId,
+  }).catch((error) => console.error("[topups] In-app status history error:", error));
+
+  try {
+    const result = await sendUserPush(userId, {
+      title, body: message, url, type: "topup_status",
+      tag: "topup-" + topupId + "-" + status,
+    });
+    if (result.successCount > 0) {
+      await notificationRef.set({ pushSentAt: new Date().toISOString() }, { merge: true });
+      await recordUserCommunication(userId, {
+        channel: "push", status: "sent", source: "automatic",
+        eventKey: "topup-push-" + topupId + "-" + status,
+        templateId: "topup_" + status, subject: title, message,
+        notificationId: notificationRef.id, topupId,
+        pushSuccessCount: result.successCount, pushFailureCount: result.failureCount,
+      }).catch((error) => console.error("[topups] Push status history error:", error));
+    }
+  } catch (error) {
+    console.error("[topups] Status push failed:", topupId, error);
+  }
+}
+
+function isAuthorizedTopupSchedule(req: any): boolean {
+  const secret = process.env.CRON_SECRET;
+  return Boolean(secret && req.headers.authorization === "Bearer " + secret);
+}
+
+router.post("/scheduled/status-poll", async (req, res) => {
+  if (!isAuthorizedTopupSchedule(req)) { res.status(401).json({ error: "Unauthorized" }); return; }
+
+  const stateRef = firestoreDb.collection("notification_jobs").doc("topup-status");
+  const stateSnap = await stateRef.get();
+  const cursorId = String(stateSnap.data()?.lastTopupId ?? "");
+  const baseQuery = () => firestoreDb.collection("topups")
+    .where("status", "==", "pending").orderBy("createdAt", "asc").limit(50);
+  let query = baseQuery();
+  if (cursorId) {
+    const cursorDoc = await firestoreDb.collection("topups").doc(cursorId).get();
+    if (cursorDoc.exists) query = query.startAfter(cursorDoc);
+  }
+  let pending = await query.get();
+  if (pending.empty && cursorId) pending = await baseQuery().get();
+
+  let checked = 0;
+  let completedCount = 0;
+  let failedCount = 0;
+  let errors = 0;
+
+  const checkOne = async (doc: any) => {
+    const topup = { id: doc.id, ...doc.data() };
+    if (!topup.userId) return;
+    let finalStatus: "completed" | "failed" | null = null;
+
+    if (topup.provider === "nelsiuspay") {
+      const reference = String(topup.reference ?? topup.externalId ?? "");
+      if (!reference) return;
+      const details = await getPaymentStatus(reference);
+      checked++;
+      if (details.currency !== "XAF") {
+        console.warn("[topups] Unexpected NelsiusPay currency; status left pending:", topup.id, details.currency);
+        return;
+      }
+      if (details.status === "completed") {
+        if (await atomicCredit(topup.id, topup.userId, topup.amountEur)) finalStatus = "completed";
+      } else if (details.status === "failed") {
+        if (await atomicFail(topup.id)) finalStatus = "failed";
+      }
+    } else if (topup.provider === "accountpe") {
+      const transactionId = String(topup.externalId ?? "");
+      if (!transactionId) return;
+      const result = await verifyPayment(transactionId);
+      checked++;
+      if (result.isPaid) {
+        if (await atomicCredit(topup.id, topup.userId, topup.amountEur)) finalStatus = "completed";
+      } else if (result.status === "failed" || result.status === "refunded") {
+        if (await atomicFail(topup.id)) finalStatus = "failed";
+      }
+    }
+
+    if (!finalStatus) return;
+    const latest = await firestoreDb.collection("topups").doc(topup.id).get();
+    const currentTopup = { id: latest.id, ...latest.data(), name: topup.name, email: topup.email };
+    await notifyTopupStatus(currentTopup, finalStatus);
+    if (finalStatus === "completed") completedCount++; else failedCount++;
+    const userDoc = await firestoreDb.collection("users").doc(topup.userId).get();
+    const user = userDoc.data();
+    if (user?.email) {
+      await sendTopupEmailWithHistory(currentTopup, user, finalStatus === "completed" ? "credited" : "failed");
+    }
+  };
+
+  for (let index = 0; index < pending.docs.length; index += 5) {
+    const results = await Promise.allSettled(pending.docs.slice(index, index + 5).map(checkOne));
+    for (const result of results) {
+      if (result.status === "rejected") {
+        errors++;
+        console.error("[topups] Scheduled status check failed:", result.reason);
+      }
+    }
+  }
+
+  if (pending.docs.length && errors === 0) {
+    await stateRef.set({ lastTopupId: pending.docs[pending.docs.length - 1].id, lastRunAt: new Date().toISOString() }, { merge: true });
+  } else if (pending.empty) {
+    await stateRef.set({ lastRunAt: new Date().toISOString() }, { merge: true });
+  }
+  res.json({ ok: true, candidates: pending.size, checked, completed: completedCount, failed: failedCount, errors });
+});
 /* ────────────────────────────────────────────────────────────────── */
 /* Crédit atomique (inchangé)                                        */
 /* ────────────────────────────────────────────────────────────────── */
