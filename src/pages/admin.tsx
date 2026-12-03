@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../lib/auth-context";
 import { downloadAdminFullDataPdf } from "../lib/admin-report";
 import AdminMonthlyObjectivesPanel from "../components/admin/MonthlyObjectivesPanel";
+import ApiResellersPanel from "../components/admin/ApiResellersPanel";
 import {
   LineChart,
   Line,
@@ -1378,6 +1379,7 @@ export default function AdminPage() {
         )}
 
         <AdminMonthlyObjectivesPanel token={firebaseToken} />
+        <ApiResellersPanel token={firebaseToken} />
 
         {/* Graphique */}
         <div className="bg-white rounded-2xl border p-5 shadow-sm">
