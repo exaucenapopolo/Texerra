@@ -2298,6 +2298,7 @@ export default function AdminPage() {
             <div className="space-y-1.5 overflow-y-auto flex-1 -mx-1 px-1">
               {MESSAGE_TEMPLATES.filter((t) => {
                 const context = messageTarget.context;
+                if (t.id === "api_reseller_invitation" && messageTarget.channel === "whatsapp") return false;
                 if (t.group !== (context?.kind ?? "general")) return false;
                 if (context?.kind === "order") {
                   return context.status === "completed" || context.status === "active"
