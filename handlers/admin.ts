@@ -2269,12 +2269,13 @@ router.post("/api-resellers/invite", requireAdmin, async (req: Request, res: Res
       dashboardUrl: "https://www.texerra.site/developers",
     });
 
-    let userDoc: FirebaseFirestore.QueryDocumentSnapshot | undefined;
+    let recipientUserId: string | null = null;
     let notificationSent = false;
     try {
       const userSnapshot = await firestoreDb.collection("users").where("email", "==", email).limit(1).get();
-      userDoc = userSnapshot.docs[0];
+      const userDoc = userSnapshot.docs[0];
       if (userDoc) {
+        recipientUserId = userDoc.id;
         const notificationRef = userDoc.ref.collection("notifications").doc();
         await notificationRef.set({
           id: notificationRef.id,
@@ -2294,7 +2295,7 @@ router.post("/api-resellers/invite", requireAdmin, async (req: Request, res: Res
     await invitationRef.update({
       status: "sent",
       lastSentAt: now,
-      recipientUserId: userDoc?.id ?? null,
+      recipientUserId,
       notificationSent,
       resendId: sent.id ?? null,
       updatedAt: new Date().toISOString(),
