@@ -348,7 +348,7 @@ export default function PwaManager() {
         >
           <div className="flex items-center gap-2 text-sm font-extrabold text-[#29231f]">
             <BellRing className="h-4 w-4 text-[#b9562d]" />
-            Recevez vos codes directement
+            Recevez vos alertes directement
           </div>
           <p className="mt-1 text-xs leading-relaxed text-[#75685e]">
             Recevez les codes SMS, les confirmations de recharge et vos suggestions personnalisées, même lorsque Texerra n’est pas au premier plan.
