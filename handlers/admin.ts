@@ -1487,7 +1487,13 @@ router.post("/contact/push", requireAdmin, async (req: Request, res: Response) =
     };
     const batch = firestoreDb.batch();
     batch.set(notificationRef, {
-      id: notificationRef.id, type: "admin_message", title, message, read: false, createdAt: now,
+      id: notificationRef.id,
+      type: isApiResellerInvitation ? "api_reseller_invitation" : "admin_message",
+      title,
+      message,
+      url: isApiResellerInvitation ? "/developers" : "/dashboard",
+      read: false,
+      createdAt: now,
     });
     batch.set(historyRef, log);
     batch.set(firestoreDb.collection("admin_contact_logs").doc(historyRef.id), { ...log, userId });
@@ -2231,20 +2237,30 @@ router.get("/api-resellers", requireAdmin, async (_req: Request, res: Response) 
     const invitations = await Promise.all(invitationsSnapshot.docs.map(async (doc) => {
       const invitation = doc.data();
       const email = String(invitation.email ?? "");
-      const existingUser = email
-        ? await firestoreDb.collection("users").where("email", "==", email).limit(1).get()
-        : null;
-      const matchedUser = existingUser?.docs[0];
-      const matchedData = matchedUser?.data() ?? {};
+      const recipientUserId = String(invitation.recipientUserId ?? "");
+      let registered = false;
+      let matchedData: Record<string, any> = {};
+
+      if (recipientUserId) {
+        const matchedUser = await firestoreDb.collection("users").doc(recipientUserId).get();
+        registered = matchedUser.exists;
+        matchedData = matchedUser.data() ?? {};
+      } else if (email) {
+        const existingUser = await firestoreDb.collection("users").where("email", "==", email).limit(1).get();
+        const matchedUser = existingUser.docs[0];
+        registered = Boolean(matchedUser);
+        matchedData = matchedUser?.data() ?? {};
+      }
+
       return {
         id: doc.id,
         email,
-        name: String(invitation.name ?? ""),
+        name: String(invitation.name ?? matchedData.name ?? ""),
         createdAt: invitation.createdAt ?? null,
         status: String(invitation.status ?? "sent"),
         channel: String(invitation.channel ?? "email"),
-        recipientUserId: String(invitation.recipientUserId ?? matchedUser?.id ?? ""),
-        registered: Boolean(matchedUser),
+        recipientUserId,
+        registered,
         hasApiKey: Boolean(matchedData.apiKeyHash),
       };
     }));
