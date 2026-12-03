@@ -58,12 +58,27 @@ export const ICON_COLORS: Record<string, string> = {
 
 /** Slugs Simple Icons qui n'existent pas → on utilise un fallback */
 const INVALID_SIMPLEICONS = new Set([
-  "microsoft",
-  "linkedin",
   "bumble",
   "hinge",
   "grindr",
 ]);
+
+/**
+ * Favicons officiels des domaines des marques pour lesquelles le CDN
+ * Simple Icons ne fournit pas de fichier exploitable. Cette liste est
+ * volontairement limitée aux services demandés : les autres logos restent
+ * servis par leurs URL Simple Icons habituelles.
+ */
+const OFFICIAL_BRAND_FAVICONS: Record<string, string> = {
+  openai: "https://www.google.com/s2/favicons?domain=chatgpt.com&sz=128",
+  yandex: "https://www.google.com/s2/favicons?domain=yandex.com&sz=128",
+  linkedin: "https://www.google.com/s2/favicons?domain=linkedin.com&sz=128",
+  microsoft: "https://www.google.com/s2/favicons?domain=microsoft.com&sz=128",
+  cryptodotcom: "https://www.google.com/s2/favicons?domain=crypto.com&sz=128",
+  amazon: "https://www.google.com/s2/favicons?domain=amazon.com&sz=128",
+  outlook: "https://www.google.com/s2/favicons?domain=outlook.com&sz=128",
+  shein: "https://www.google.com/s2/favicons?domain=shein.com&sz=128",
+};
 
 /**
  * Construit l'URL de l'icône Simple Icons.
@@ -71,10 +86,13 @@ const INVALID_SIMPLEICONS = new Set([
  */
 export function svcIconUrl(icon: string | null | undefined): string | null {
   if (!icon) return null;
-  if (INVALID_SIMPLEICONS.has(icon)) return null;
+  const normalized = icon.trim().toLowerCase();
+  const officialFavicon = OFFICIAL_BRAND_FAVICONS[normalized];
+  if (officialFavicon) return officialFavicon;
+  if (INVALID_SIMPLEICONS.has(normalized)) return null;
 
-  const color = ICON_COLORS[icon] ?? "555555";
-  return `https://cdn.simpleicons.org/${icon}/${color}`;
+  const color = ICON_COLORS[normalized] ?? "555555";
+  return `https://cdn.simpleicons.org/${normalized}/${color}`;
 }
 
 /**
