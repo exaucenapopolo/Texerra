@@ -21,8 +21,14 @@
       "requestMethod": "POST"
     },
     "daily-user-retention": {
-      "schedule": "0 11 * * *",
+      "schedule": "*/15 * * * *",
       "path": "/api/notifications/scheduled/retention",
+      "timezone": "Africa/Douala",
+      "requestMethod": "POST"
+    },
+    "poll-pending-topups": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/topups/scheduled/status-poll",
       "timezone": "Africa/Douala",
       "requestMethod": "POST"
     }
