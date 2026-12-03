@@ -49,7 +49,7 @@ const ADMIN_EMAIL = "exaucenapopolo2@gmail.com";
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { retry: 1, staleTime: 30_000, networkMode: "offlineFirst" },
+    queries: { retry: 1, staleTime: 30_000, gcTime: 7 * 24 * 60 * 60_000, networkMode: "offlineFirst" },
     mutations: { networkMode: "online" },
   },
 });
@@ -806,13 +806,11 @@ function AffiliateAdminRoute({ component: Component }: { component: React.Compon
 
 function AppRoutes() {
   const [location, setLocation] = useLocation();
-  const locationRef = useRef(location);
   const restoredRef = useRef(false);
 
   // Mémorise la dernière page de l'espace utilisateur et sa position.
   // Les pages sensibles (connexion, administration, paiement externe) sont exclues.
   useEffect(() => {
-    locationRef.current = location;
     const allowed = (path: string) =>
       ["/dashboard", "/order", "/wallet", "/developers", "/faq", "/partners"].some(
         (route) => path === route || path.startsWith(route + "/"),
@@ -827,7 +825,6 @@ function AppRoutes() {
         if (saved?.path && allowed(saved.path) && !hasReturnParams &&
             currentPath !== "/sign-in" && currentPath !== "/sign-up") {
           setLocation(saved.path);
-          locationRef.current = saved.path;
         }
       } catch {}
     }
