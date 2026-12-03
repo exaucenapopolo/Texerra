@@ -293,6 +293,8 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
             onChange={(event) => {
               setLoading(true);
               setRefreshing(false);
+              setData(null);
+              setTargets({ ...EMPTY_TARGETS });
               setMonth(event.target.value);
               setNotice(null);
               setProposal(null);
