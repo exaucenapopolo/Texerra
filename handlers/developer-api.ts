@@ -368,59 +368,74 @@ async function refreshApiOrder(orderId: string, userId: string): Promise<Record<
   const snapshot = await orderRef.get();
   if (!snapshot.exists || snapshot.data()?.userId !== userId) return null;
 
-  let order = snapshot.data() ?? {};
+  const order = snapshot.data() ?? {};
   if (order.status !== "active" || !order.externalOrderId) return order;
 
   const expiresAt = order.expiresAt ? new Date(String(order.expiresAt)).getTime() : 0;
-  if (expiresAt > 0 && Date.now() > expiresAt) {
-    await cancelOrder(Number(order.externalOrderId)).catch(() => {});
-    const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
-    if (refund > 0) await atomicRefundOrder(orderId, userId, refund, "expired");
-  } else {
-    try {
-      const result = await checkOrder(Number(order.externalOrderId));
-      if (result.status === "received" && result.code) {
-        const userRef = firestoreDb.collection("users").doc(userId);
-        let newlyCompleted = false;
-        await firestoreDb.runTransaction(async (transaction) => {
-          const latestSnapshot = await transaction.get(orderRef);
-          if (!latestSnapshot.exists) return;
-          const latest = latestSnapshot.data() ?? {};
-          if (latest.status !== "active" || latest.smsCode) return;
-          const now = new Date().toISOString();
-          transaction.update(orderRef, {
-            smsCode: result.code,
-            smsText: result.code,
-            status: "completed",
-            updatedAt: now,
-          });
-          transaction.set(userRef, {
-            successfulOrdersCount: FieldValue.increment(1),
-            totalSuccessfulSpend: FieldValue.increment(Number(latest.priceNum ?? latest.price ?? 0)),
-            updatedAt: now,
-          }, { merge: true });
-          newlyCompleted = true;
-        });
+  const isExpired = expiresAt > 0 && Date.now() > expiresAt;
+  const externalOrderId = Number(order.externalOrderId);
 
-        if (newlyCompleted) {
-          await finishOrder(Number(order.externalOrderId)).catch(() => {});
-          const price = Number(order.priceNum ?? order.price ?? 0);
-          const margin = Number(order.marginNum);
-          if (price > 0) {
-            await createCommissionForOrder(
-              orderId,
-              userId,
-              price,
-              Number.isFinite(margin) ? margin : null
-            ).catch((error) => console.error("[developer-api] commission recording failed:", error));
-          }
-        }
-      } else if (result.status === "cancelled") {
-        const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
-        if (refund > 0) await atomicRefundOrder(orderId, userId, refund, "expired");
+  let providerStatus: { status: "waiting" | "received" | "cancelled"; code?: string };
+  try {
+    providerStatus = await checkOrder(externalOrderId);
+  } catch (error) {
+    console.error("[developer-api] order status check failed:", error);
+    return order;
+  }
+
+  if (providerStatus.status === "received" && providerStatus.code) {
+    const userRef = firestoreDb.collection("users").doc(userId);
+    let newlyCompleted = false;
+    await firestoreDb.runTransaction(async (transaction) => {
+      const latestSnapshot = await transaction.get(orderRef);
+      if (!latestSnapshot.exists) return;
+      const latest = latestSnapshot.data() ?? {};
+      if (latest.status !== "active" || latest.smsCode) return;
+      const now = new Date().toISOString();
+      transaction.update(orderRef, {
+        smsCode: providerStatus.code,
+        smsText: providerStatus.code,
+        status: "completed",
+        updatedAt: now,
+      });
+      transaction.set(userRef, {
+        successfulOrdersCount: FieldValue.increment(1),
+        totalSuccessfulSpend: FieldValue.increment(Number(latest.priceNum ?? latest.price ?? 0)),
+        updatedAt: now,
+      }, { merge: true });
+      newlyCompleted = true;
+    });
+
+    if (newlyCompleted) {
+      await finishOrder(externalOrderId).catch((error) => {
+        console.error("[developer-api] finish-order notification failed:", error);
+      });
+      const price = Number(order.priceNum ?? order.price ?? 0);
+      const margin = Number(order.marginNum);
+      if (price > 0) {
+        await createCommissionForOrder(
+          orderId,
+          userId,
+          price,
+          Number.isFinite(margin) ? margin : null
+        ).catch((error) => console.error("[developer-api] commission recording failed:", error));
       }
+    }
+  } else if (providerStatus.status === "cancelled") {
+    const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
+    if (refund > 0) {
+      await atomicRefundOrder(orderId, userId, refund, isExpired ? "expired" : "cancelled");
+    }
+  } else if (isExpired) {
+    // On ne recrédite qu'après confirmation de l'annulation chez le fournisseur.
+    // Une erreur réseau ou fournisseur laisse la réservation intacte pour éviter
+    // un remboursement alors qu'un numéro reste encore alloué.
+    try {
+      await cancelOrder(externalOrderId);
+      const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
+      if (refund > 0) await atomicRefundOrder(orderId, userId, refund, "expired");
     } catch (error) {
-      console.error("[developer-api] order status check failed:", error);
+      console.error("[developer-api] expired number cancellation not confirmed; refund withheld:", error);
     }
   }
 
@@ -644,40 +659,101 @@ apiV1Router.post("/orders", async (req, res) => {
   } catch (error) {
     console.error("[developer-api] allocated order persistence failed:", error);
 
-    // Compensation : si l'écriture finale échoue après l'attribution du numéro,
-    // tenter d'annuler la réservation externe et de recréditer le portefeuille.
-    await cancelOrder(Number(providerOrder.id)).catch((cancelError) => {
+    // Compensation : remboursement uniquement après confirmation que le numéro
+    // a bien été libéré chez le fournisseur.
+    let providerCancellationConfirmed = false;
+    try {
+      await cancelOrder(Number(providerOrder.id));
+      providerCancellationConfirmed = true;
+    } catch (cancelError) {
       console.error("[developer-api] allocated number cancellation failed:", cancelError);
-    });
+      try {
+        const providerStatus = await checkOrder(Number(providerOrder.id));
+        providerCancellationConfirmed = providerStatus.status === "cancelled";
+      } catch (statusError) {
+        console.error("[developer-api] allocated number release status unavailable:", statusError);
+      }
+    }
 
+    if (providerCancellationConfirmed) {
+      try {
+        await firestoreDb.runTransaction(async (transaction) => {
+          const [userSnapshot, idempotencySnapshot, orderSnapshot] = await Promise.all([
+            transaction.get(userRef),
+            transaction.get(idempotencyRef),
+            transaction.get(orderRef),
+          ]);
+          const idempotency = idempotencySnapshot.data() ?? {};
+          if (!idempotencySnapshot.exists || idempotency.status !== "processing" || !orderSnapshot.exists) return;
+
+          if (userSnapshot.exists) {
+            const balance = Number.parseFloat(String(userSnapshot.data()?.balance ?? "0"));
+            transaction.update(userRef, {
+              balance: (balance + priceEur).toFixed(4),
+              updatedAt: new Date().toISOString(),
+            });
+          }
+          transaction.delete(orderRef);
+          transaction.update(idempotencyRef, {
+            status: "failed",
+            failedAt: new Date().toISOString(),
+            failureCode: "persistence_failed",
+          });
+        });
+        apiError(res, 503, "order_persistence_failed", "La commande n’a pas pu être enregistrée. Le numéro a été annulé et votre solde recrédité.");
+      } catch (rollbackError) {
+        console.error("[developer-api] allocation compensation failed:", rollbackError);
+        apiError(res, 500, "refund_pending", "La commande doit être vérifiée par le support avant une nouvelle tentative. Communiquez votre clé Idempotency-Key.");
+      }
+      return;
+    }
+
+    // Le fournisseur n'a pas confirmé la libération du numéro : conserver le
+    // débit réservé et enregistrer les détails pour que la commande soit visible
+    // et récupérable, plutôt que rembourser un numéro qui pourrait rester actif.
     try {
       await firestoreDb.runTransaction(async (transaction) => {
-        const [userSnapshot, idempotencySnapshot, orderSnapshot] = await Promise.all([
-          transaction.get(userRef),
-          transaction.get(idempotencyRef),
-          transaction.get(orderRef),
-        ]);
-        const idempotency = idempotencySnapshot.data() ?? {};
-        if (!idempotencySnapshot.exists || idempotency.status !== "processing" || !orderSnapshot.exists) return;
-
-        if (userSnapshot.exists) {
-          const balance = Number.parseFloat(String(userSnapshot.data()?.balance ?? "0"));
-          transaction.update(userRef, {
-            balance: (balance + priceEur).toFixed(4),
-            updatedAt: new Date().toISOString(),
-          });
+        const idempotencySnapshot = await transaction.get(idempotencyRef);
+        if (!idempotencySnapshot.exists || idempotencySnapshot.data()?.status !== "processing") {
+          throw new Error("idempotency_state_changed");
         }
-        transaction.delete(orderRef);
+        transaction.set(orderRef, {
+          ...orderData,
+          phoneNumber: "+" + providerOrder.phone,
+          externalOrderId: String(providerOrder.id),
+          status: "active",
+          cancellationPending: true,
+          persistenceWarning: "L'annulation fournisseur doit être vérifiée par le support.",
+          updatedAt: new Date().toISOString(),
+        });
+        transaction.set(userRef, {
+          totalOrdersCount: FieldValue.increment(1),
+          updatedAt: new Date().toISOString(),
+        }, { merge: true });
         transaction.update(idempotencyRef, {
-          status: "failed",
-          failedAt: new Date().toISOString(),
-          failureCode: "persistence_failed",
+          status: "completed",
+          completedAt: new Date().toISOString(),
+          recoveryRequired: true,
         });
       });
-      apiError(res, 503, "order_persistence_failed", "La commande n’a pas pu être enregistrée. La tentative a été annulée et votre solde recrédité.");
-    } catch (rollbackError) {
-      console.error("[developer-api] allocation compensation failed:", rollbackError);
-      apiError(res, 500, "refund_pending", "La commande doit être vérifiée par le support avant une nouvelle tentative. Communiquez votre clé Idempotency-Key.");
+      const recoverableOrder = {
+        ...orderData,
+        phoneNumber: "+" + providerOrder.phone,
+        externalOrderId: String(providerOrder.id),
+        status: "active",
+        cancellationPending: true,
+      };
+      res.status(201).json({
+        ok: true,
+        data: publicOrder(orderId, recoverableOrder),
+        warning: {
+          code: "provider_release_pending",
+          message: "Le numéro a été attribué et reste visible dans votre historique. L'annulation n'a pas été confirmée ; le montant reste réservé et le support doit vérifier cette commande.",
+        },
+      });
+    } catch (recoveryError) {
+      console.error("[developer-api] recoverable order persistence failed:", recoveryError);
+      apiError(res, 500, "refund_pending", "Un numéro a été attribué mais sa sauvegarde doit être vérifiée par le support. Le montant reste réservé. Communiquez votre clé Idempotency-Key.");
     }
     return;
   }
@@ -745,15 +821,42 @@ apiV1Router.post("/orders/:id/cancel", async (req, res) => {
       return;
     }
 
-    if (order.externalOrderId) {
-      await cancelOrder(Number(order.externalOrderId)).catch((error) => {
-        console.error("[developer-api] provider cancellation request failed:", error);
-      });
+    const externalOrderId = Number(order.externalOrderId);
+    if (!Number.isSafeInteger(externalOrderId) || externalOrderId <= 0) {
+      apiError(res, 409, "provider_order_reference_missing", "La référence fournisseur est absente. Aucun remboursement automatique n'a été effectué ; contactez le support.");
+      return;
     }
+
+    let providerAlreadyCancelled = false;
+    try {
+      const providerStatus = await checkOrder(externalOrderId);
+      if (providerStatus.status === "received" && providerStatus.code) {
+        await refreshApiOrder(orderId, userId);
+        const completed = await orderRef.get();
+        res.json({ ok: true, data: publicOrder(orderId, completed.data() ?? order) });
+        return;
+      }
+      providerAlreadyCancelled = providerStatus.status === "cancelled";
+      if (!providerAlreadyCancelled) {
+        await cancelOrder(externalOrderId);
+      }
+    } catch (error) {
+      console.error("[developer-api] provider cancellation was not confirmed; refund withheld:", error);
+      apiError(res, 503, "provider_cancel_failed", "Le fournisseur n'a pas confirmé l'annulation. Votre solde n'a pas été recrédité ; réessayez ou contactez le support.");
+      return;
+    }
+
     const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
-    if (refund > 0) await atomicRefundOrder(orderId, userId, refund, "cancelled");
+    if (refund > 0) {
+      const refunded = await atomicRefundOrder(orderId, userId, refund, "cancelled");
+      if (!refunded) {
+        const latest = await orderRef.get();
+        res.json({ ok: true, data: publicOrder(orderId, latest.data() ?? order), alreadyProcessed: true });
+        return;
+      }
+    }
     const updated = await orderRef.get();
-    res.json({ ok: true, data: publicOrder(orderId, updated.data() ?? order) });
+    res.json({ ok: true, data: publicOrder(orderId, updated.data() ?? order), providerAlreadyCancelled });
   } catch (error) {
     console.error("[developer-api] order cancellation failed:", error);
     apiError(res, 500, "cancellation_failed", "Impossible de traiter l’annulation de cette commande.");
