@@ -1,6 +1,6 @@
 /* Texerra — service worker. Private API responses are never cached. */
 const CACHE_PREFIX = "texerra-app-";
-const CACHE_NAME = CACHE_PREFIX + "shell-v5";
+const CACHE_NAME = CACHE_PREFIX + "shell-v6";
 const SHELL_URL = new URL("./", self.registration.scope).href;
 const OFFLINE_URL = new URL("offline.html", self.registration.scope).href;
 const PRECACHE_URLS = [
@@ -9,10 +9,10 @@ const PRECACHE_URLS = [
   new URL("logo-full.png", self.registration.scope).href,
   new URL("pwa/icons/app-192.png", self.registration.scope).href,
   new URL("pwa/icons/app-512.png", self.registration.scope).href,
-  new URL("pwa/shortcuts/order-192.png", self.registration.scope).href,
-  new URL("pwa/shortcuts/wallet-192.png", self.registration.scope).href,
-  new URL("pwa/shortcuts/history-192.png", self.registration.scope).href,
-  new URL("pwa/shortcuts/api-192.png", self.registration.scope).href,
+  new URL("pwa/shortcuts/order.svg", self.registration.scope).href,
+  new URL("pwa/shortcuts/wallet.svg", self.registration.scope).href,
+  new URL("pwa/shortcuts/history.svg", self.registration.scope).href,
+  new URL("pwa/shortcuts/api.svg", self.registration.scope).href,
   new URL("favicon-192.png", self.registration.scope).href,
   new URL("apple-touch-icon.png", self.registration.scope).href,
   OFFLINE_URL
