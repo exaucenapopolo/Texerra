@@ -87,21 +87,25 @@ const codeExamples: Record<Language, string> = {
     "import java.net.http.HttpRequest;",
     "import java.net.http.HttpResponse;",
     "",
-    "String apiKey = System.getenv(\"TEXERRA_API_KEY\");",
-    'if (apiKey == null || apiKey.isBlank()) throw new IllegalStateException("Variable TEXERRA_API_KEY absente");',
+    "public class TexerraExample {",
+    "  public static void main(String[] args) throws Exception {",
+    '    String apiKey = System.getenv("TEXERRA_API_KEY");',
+    '    if (apiKey == null || apiKey.isBlank()) throw new IllegalStateException("Variable TEXERRA_API_KEY absente");',
     "",
-    "HttpClient client = HttpClient.newHttpClient();",
-    "HttpRequest request = HttpRequest.newBuilder()",
-    '    .uri(URI.create("https://www.texerra.site/api/v1/services?country=CM"))',
-    '    .header("Authorization", "Bearer " + apiKey)',
-    "    .GET()",
-    "    .build();",
+    "    HttpClient client = HttpClient.newHttpClient();",
+    "    HttpRequest request = HttpRequest.newBuilder()",
+    '        .uri(URI.create("https://www.texerra.site/api/v1/services?country=CM"))',
+    '        .header("Authorization", "Bearer " + apiKey)',
+    "        .GET()",
+    "        .build();",
     "",
-    "HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());",
-    "if (response.statusCode() < 200 || response.statusCode() >= 300) {",
-    '    throw new RuntimeException("Erreur API Texerra : " + response.body());',
+    "    HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());",
+    "    if (response.statusCode() < 200 || response.statusCode() >= 300) {",
+    '      throw new RuntimeException("Erreur API Texerra : " + response.body());',
+    "    }",
+    "    System.out.println(response.body());",
+    "  }",
     "}",
-    "System.out.println(response.body());",
   ].join("\n"),
   csharp: [
     "using System.Net.Http.Headers;",
@@ -306,6 +310,11 @@ export default function DeveloperPage() {
           <div className="mt-4">
             <p className="mb-2 text-xs font-bold text-[#51483e]">Corps JSON à envoyer</p>
             <pre className="overflow-x-auto rounded-2xl bg-[#292722] p-4 text-xs leading-6 text-[#f4eee6]"><code>{'{\n  "country": "CM",\n  "service": "whatsapp"\n}'}</code></pre>
+          </div>
+          <div className="mt-4">
+            <p className="mb-2 text-xs font-bold text-[#51483e]">Exemple de réponse après une commande acceptée</p>
+            <pre className="overflow-x-auto rounded-2xl bg-[#292722] p-4 text-xs leading-6 text-[#f4eee6]"><code>{'{\n  "ok": true,\n  "data": {\n    "id": "IDENTIFIANT_COMMANDE",\n    "service": "whatsapp",\n    "serviceName": "WhatsApp",\n    "country": { "code": "CM", "name": "Cameroun" },\n    "phoneNumber": "+237XXXXXXXXX",\n    "smsCode": null,\n    "status": "active",\n    "price": 0.19,\n    "currency": "EUR",\n    "expiresAt": "DATE_D_EXPIRATION"\n  }\n}'}</code></pre>
+            <p className="mt-2 text-xs leading-5 text-[#756d63]">Les valeurs de cet exemple sont illustratives : le numéro, le prix, l’identifiant et la date dépendent de la commande réellement créée. Le code SMS reste à <code>null</code> jusqu’à sa réception.</p>
           </div>
           <div className="mt-4 space-y-2 text-xs leading-5 text-[#756d63]">
             <p><strong className="text-[#51483e]">country :</strong> code pays ISO à deux lettres (par exemple <code>CM</code> pour le Cameroun).</p>
