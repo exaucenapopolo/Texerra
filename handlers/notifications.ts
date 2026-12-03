@@ -162,9 +162,22 @@ router.post("/scheduled/order-poll", async (req: Request, res: Response) => {
         result.status === "cancelled" ||
         (order.expiresAt && new Date(order.expiresAt).getTime() <= Date.now())
       ) {
-        cancelOrder(externalOrderId).catch(() => {});
-        const refunded = await atomicRefundOrder(orderId, userId, Number(order.priceNum ?? order.price ?? 0), "expired");
-        if (refunded) expired++;
+        let providerReleaseConfirmed = result.status === "cancelled";
+        if (!providerReleaseConfirmed) {
+          try {
+            await cancelOrder(externalOrderId);
+            providerReleaseConfirmed = true;
+          } catch (cancelError) {
+            console.error("[notifications] Expired activation cancellation not confirmed; refund withheld:", orderId, cancelError);
+          }
+        }
+
+        if (providerReleaseConfirmed) {
+          const refunded = await atomicRefundOrder(orderId, userId, Number(order.priceNum ?? order.price ?? 0), "expired");
+          if (refunded) expired++;
+        } else {
+          errors++;
+        }
       }
     } catch (error) {
       errors++;
