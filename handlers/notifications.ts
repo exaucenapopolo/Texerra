@@ -66,6 +66,7 @@ router.post("/scheduled/order-poll", async (req: Request, res: Response) => {
             title: "Votre code SMS est arrivé",
             message: "Le code " + result.code + " pour " + String(order.serviceCode || "votre service").toUpperCase() + " est disponible.",
             orderId,
+            url: "/dashboard?order=" + encodeURIComponent(orderId),
             serviceCode: order.serviceCode,
             countryCode: order.countryCode,
             phoneNumber: order.phoneNumber,
