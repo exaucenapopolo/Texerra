@@ -807,6 +807,7 @@ function AffiliateAdminRoute({ component: Component }: { component: React.Compon
 function AppRoutes() {
   const [location, setLocation] = useLocation();
   const restoredRef = useRef(false);
+  const skipCleanupSaveRef = useRef(false);
 
   // Mémorise la dernière page de l'espace utilisateur et sa position.
   // Les pages sensibles (connexion, administration, paiement externe) sont exclues.
@@ -822,8 +823,9 @@ function AppRoutes() {
           { path?: string; scrollY?: number; updatedAt?: number } | null;
         const currentPath = window.location.pathname;
         const hasReturnParams = window.location.search.length > 0;
-        if (saved?.path && allowed(saved.path) && !hasReturnParams &&
+        if (saved?.path && allowed(saved.path) && saved.path !== currentPath && !hasReturnParams &&
             currentPath !== "/sign-in" && currentPath !== "/sign-up") {
+          skipCleanupSaveRef.current = true;
           setLocation(saved.path);
         }
       } catch {}
@@ -863,7 +865,8 @@ function AppRoutes() {
     return () => {
       window.cancelAnimationFrame(restoreFrame);
       if (saveFrame) window.cancelAnimationFrame(saveFrame);
-      save();
+      if (skipCleanupSaveRef.current) skipCleanupSaveRef.current = false;
+      else save();
       window.removeEventListener("scroll", scheduleSave);
       window.removeEventListener("pagehide", save);
     };
