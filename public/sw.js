@@ -1,18 +1,12 @@
 /* Texerra — service worker. Private API responses are never cached. */
 const CACHE_PREFIX = "texerra-app-";
-const CACHE_NAME = CACHE_PREFIX + "shell-v6";
+/* v7 restores the known-good PWA shell and drops the experimental shortcut assets. */
+const CACHE_NAME = CACHE_PREFIX + "shell-v7";
 const SHELL_URL = new URL("./", self.registration.scope).href;
 const OFFLINE_URL = new URL("offline.html", self.registration.scope).href;
 const PRECACHE_URLS = [
   SHELL_URL,
   new URL("manifest.webmanifest", self.registration.scope).href,
-  new URL("logo-full.png", self.registration.scope).href,
-  new URL("pwa/icons/app-192.png", self.registration.scope).href,
-  new URL("pwa/icons/app-512.png", self.registration.scope).href,
-  new URL("pwa/shortcuts/order.svg", self.registration.scope).href,
-  new URL("pwa/shortcuts/wallet.svg", self.registration.scope).href,
-  new URL("pwa/shortcuts/history.svg", self.registration.scope).href,
-  new URL("pwa/shortcuts/api.svg", self.registration.scope).href,
   new URL("favicon-192.png", self.registration.scope).href,
   new URL("apple-touch-icon.png", self.registration.scope).href,
   OFFLINE_URL
