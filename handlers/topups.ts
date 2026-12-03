@@ -582,6 +582,7 @@ router.post("/webhook", async (req, res) => {
     );
 
     if (credited) {
+      await notifyTopupStatus(topup, "completed");
       const userDoc = await firestoreDb
         .collection("users")
         .doc(topup.userId)
@@ -645,6 +646,7 @@ router.post("/webhook/nelsiuspay", async (req, res) => {
       );
 
       if (credited) {
+      await notifyTopupStatus(topup, "completed");
         const userDoc = await firestoreDb
           .collection("users")
           .doc(topup.userId)
@@ -658,10 +660,8 @@ router.post("/webhook/nelsiuspay", async (req, res) => {
       }
     } else if (details.status === "failed") {
       if (topup.status === "pending") {
-        await firestoreDb.collection("topups").doc(topup.id).update({
-          status: "failed",
-          updatedAt: new Date().toISOString(),
-        });
+        const failed = await atomicFail(topup.id);
+        if (failed) await notifyTopupStatus(topup, "failed");
 
         const userDoc = await firestoreDb
           .collection("users")
@@ -769,6 +769,7 @@ router.get("/return", async (req, res) => {
         );
 
         if (credited) {
+      await notifyTopupStatus(topup, "completed");
           const userDoc = await firestoreDb
             .collection("users")
             .doc(topup.userId)
@@ -784,10 +785,8 @@ router.get("/return", async (req, res) => {
       }
 
       if (details.status === "failed") {
-        await firestoreDb.collection("topups").doc(topup.id).update({
-          status: "failed",
-          updatedAt: new Date().toISOString(),
-        });
+        const failed = await atomicFail(topup.id);
+        if (failed) await notifyTopupStatus(topup, "failed");
 
         res.redirect(
           `${frontendBase}/wallet?topup=${topup.id}&result=failed`
@@ -831,6 +830,7 @@ router.get("/return", async (req, res) => {
       );
 
       if (credited) {
+      await notifyTopupStatus(topup, "completed");
         const userDoc = await firestoreDb
           .collection("users")
           .doc(topup.userId)
@@ -910,7 +910,8 @@ router.get("/:id/status", requireAuth, async (req, res) => {
         const details = await getPaymentStatus(topup.reference);
 
         if (details.status === "completed") {
-          await atomicCredit(topup.id, topup.userId, topup.amountEur);
+          const credited = await atomicCredit(topup.id, topup.userId, topup.amountEur);
+          if (credited) await notifyTopupStatus(topup, "completed");
           const freshDoc = await firestoreDb
             .collection("topups")
             .doc(topup.id)
@@ -921,10 +922,8 @@ router.get("/:id/status", requireAuth, async (req, res) => {
         }
 
         if (details.status === "failed" && topup.status === "pending") {
-          await firestoreDb.collection("topups").doc(topup.id).update({
-            status: "failed",
-            updatedAt: new Date().toISOString(),
-          });
+          const failed = await atomicFail(topup.id);
+          if (failed) await notifyTopupStatus(topup, "failed");
 
           const freshDoc = await firestoreDb
             .collection("topups")
@@ -944,7 +943,8 @@ router.get("/:id/status", requireAuth, async (req, res) => {
       );
 
       if (isPaid) {
-        await atomicCredit(topup.id, topup.userId, topup.amountEur);
+        const credited = await atomicCredit(topup.id, topup.userId, topup.amountEur);
+        if (credited) await notifyTopupStatus(topup, "completed");
         const freshDoc = await firestoreDb
           .collection("topups")
           .doc(topup.id)
@@ -955,10 +955,8 @@ router.get("/:id/status", requireAuth, async (req, res) => {
       }
 
       if (providerStatus === "failed" && topup.status === "pending") {
-        await firestoreDb.collection("topups").doc(topup.id).update({
-          status: "failed",
-          updatedAt: new Date().toISOString(),
-        });
+        const failed = await atomicFail(topup.id);
+        if (failed) await notifyTopupStatus(topup, "failed");
 
         const freshDoc = await firestoreDb
           .collection("topups")
