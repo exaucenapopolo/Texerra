@@ -813,9 +813,11 @@ function AppRoutes() {
   // Les pages sensibles (connexion, administration, paiement externe) sont exclues.
   useEffect(() => {
     const allowed = (path: string) =>
-      ["/dashboard", "/order", "/wallet", "/developers", "/faq", "/partners"].some(
-        (route) => path === route || path.startsWith(route + "/"),
-      );
+      path.startsWith("/") &&
+      !path.startsWith("/admin") &&
+      !path.startsWith("/commercial") &&
+      path !== "/sign-in" &&
+      path !== "/sign-up";
     if (!restoredRef.current) {
       restoredRef.current = true;
       try {
