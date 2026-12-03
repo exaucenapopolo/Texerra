@@ -49,6 +49,7 @@ type DashboardData = {
     completedApiOrders: number;
     apiSpentEur: number;
     apiGrossVolumeEur: number;
+    activeApiAmountEur?: number;
     trackedKeyRecords: number;
   };
   resellers: ApiReseller[];
@@ -199,7 +200,7 @@ export default function ApiResellersPanel({ token }: { token: string | null }) {
             </div>
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800">
               <Wallet className="h-4 w-4 text-emerald-700" />
-              Volume brut des commandes : {Number(summary?.apiGrossVolumeEur ?? 0).toFixed(2)} €
+              Volume brut : {Number(summary?.apiGrossVolumeEur ?? 0).toFixed(2)} € · Montant engagé : {Number(summary?.activeApiAmountEur ?? 0).toFixed(2)} €
             </div>
           </div>
 
@@ -255,7 +256,7 @@ export default function ApiResellersPanel({ token }: { token: string | null }) {
                       </tr>
                     );
                   })}
-                  {!filteredResellers.length && <tr><td colSpan={10} className="p-6 text-center text-muted-foreground">Aucun compte avec une clé API pour le moment.</td></tr>}
+                  {!filteredResellers.length && <tr><td colSpan={11} className="p-6 text-center text-muted-foreground">Aucun compte avec une clé API pour le moment.</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -319,14 +320,14 @@ export default function ApiResellersPanel({ token }: { token: string | null }) {
   );
 }
 
-function Metric({ label, value, icon }: { label: string; value: number; icon: React.ReactNode }) {
+function Metric({ label, value, icon }: { label: string; value: number | string; icon: React.ReactNode }) {
   return (
     <div className="rounded-xl border bg-slate-50 p-3">
       <div className="flex items-center justify-between gap-2 text-slate-500">
         <span className="text-[10px] font-semibold uppercase tracking-wide">{label}</span>
         <span className="text-orange-700">{icon}</span>
       </div>
-      <p className="mt-2 text-xl font-extrabold text-slate-900">{value.toLocaleString("fr-FR")}</p>
+      <p className="mt-2 text-xl font-extrabold text-slate-900">{typeof value === "number" ? value.toLocaleString("fr-FR") : value}</p>
     </div>
   );
 }
