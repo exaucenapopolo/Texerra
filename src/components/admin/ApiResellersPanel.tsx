@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity, AlertCircle, CheckCircle2, KeyRound, Mail, RefreshCw,
-  Send, Users, Wallet, ShoppingBag,
+  Users, Wallet, ShoppingBag,
 } from "lucide-react";
 
 type ApiReseller = {
@@ -35,6 +35,8 @@ type Invitation = {
   name: string;
   createdAt: string | null;
   status: string;
+  channel?: string;
+  subject?: string;
   registered: boolean;
   hasApiKey: boolean;
 };
@@ -82,11 +84,6 @@ export default function ApiResellersPanel({ token }: { token: string | null }) {
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
-  const [email, setEmail] = useState("");
-  const [name, setName] = useState("");
-  const [personalMessage, setPersonalMessage] = useState("");
-  const [sending, setSending] = useState(false);
-  const [notice, setNotice] = useState("");
   const [search, setSearch] = useState("");
 
   const load = useCallback(async (quiet = false) => {
@@ -124,39 +121,6 @@ export default function ApiResellersPanel({ token }: { token: string | null }) {
     );
   }, [data, search]);
 
-  const sendInvitation = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!token || !email.trim()) return;
-    setSending(true);
-    setError("");
-    setNotice("");
-    try {
-      const response = await fetch("/api/admin/api-resellers/invite", {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer " + token,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          email: email.trim(),
-          name: name.trim(),
-          message: personalMessage.trim(),
-        }),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "L'invitation n'a pas pu être envoyée.");
-      setNotice(result.message || "Invitation envoyée.");
-      setEmail("");
-      setName("");
-      setPersonalMessage("");
-      await load(true);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "L'invitation n'a pas pu être envoyée.");
-    } finally {
-      setSending(false);
-    }
-  };
-
   const summary = data?.summary;
 
   return (
@@ -180,7 +144,6 @@ export default function ApiResellersPanel({ token }: { token: string | null }) {
       </div>
 
       {error && <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700"><AlertCircle className="h-4 w-4 shrink-0" />{error}</div>}
-      {notice && <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800"><CheckCircle2 className="h-4 w-4 shrink-0" />{notice}</div>}
 
       {loading && !data ? (
         <p className="py-4 text-sm text-muted-foreground">Chargement des comptes API…</p>
@@ -263,55 +226,45 @@ export default function ApiResellersPanel({ token }: { token: string | null }) {
             {data?.truncated && <p className="text-[11px] text-amber-700">L’historique est plafonné pour préserver les performances. Certains anciens enregistrements peuvent ne pas apparaître dans cette vue.</p>}
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.8fr)]">
-            <form onSubmit={sendInvitation} className="rounded-xl border p-4 space-y-3">
-              <div className="flex items-center gap-2">
-                <Mail className="h-4 w-4 text-orange-700" />
-                <h3 className="text-sm font-bold">Inviter un futur partenaire API</h3>
-              </div>
-              <p className="text-xs leading-5 text-muted-foreground">
-                L’invitation explique comment créer son compte, générer sa propre clé privée et connecter sa plateforme. Une notification est aussi envoyée lorsqu’un compte Texerra existe déjà avec cette adresse.
-              </p>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-xs font-semibold text-slate-700">
-                  Adresse e-mail *
-                  <input required type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="developpeur@exemple.com" className="mt-1.5 w-full rounded-lg border px-3 py-2.5 text-sm font-normal" />
-                </label>
-                <label className="block text-xs font-semibold text-slate-700">
-                  Nom (facultatif)
-                  <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Nom du développeur ou de l'agence" className="mt-1.5 w-full rounded-lg border px-3 py-2.5 text-sm font-normal" maxLength={120} />
-                </label>
-              </div>
-              <label className="block text-xs font-semibold text-slate-700">
-                Message personnalisé (facultatif)
-                <textarea value={personalMessage} onChange={(event) => setPersonalMessage(event.target.value)} rows={3} maxLength={1200} placeholder="Ajoutez une courte note personnelle…" className="mt-1.5 w-full rounded-lg border px-3 py-2.5 text-sm font-normal leading-relaxed" />
-              </label>
-              <button type="submit" disabled={!token || sending || !email.trim()} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50">
-                {sending ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                {sending ? "Envoi de l’invitation…" : "Envoyer l’invitation par e-mail"}
-              </button>
-            </form>
-
-            <div className="rounded-xl border p-4 space-y-3">
-              <h3 className="text-sm font-bold">Invitations récentes</h3>
-              <div className="space-y-2">
-                {(data?.invitations ?? []).slice(0, 12).map((invitation) => (
-                  <div key={invitation.id} className="flex items-start justify-between gap-3 border-b pb-2 last:border-0">
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-semibold text-slate-800">{invitation.name || invitation.email}</div>
-                      {invitation.name && <div className="truncate text-[11px] text-slate-500">{invitation.email}</div>}
-                      <div className="mt-1 text-[10px] text-slate-400">{dateLabel(invitation.createdAt)}</div>
-                    </div>
-                    <div className="shrink-0 text-right">
-                      <span className={"text-[10px] font-bold " + (invitation.status === "sent" ? "text-emerald-700" : invitation.status === "failed" ? "text-red-700" : "text-amber-700")}>
-                        {invitation.status === "sent" ? "Envoyée" : invitation.status === "failed" ? "Échec" : "En traitement"}
-                      </span>
-                      {invitation.registered && <div className="mt-1 text-[10px] text-blue-700">Compte existant{invitation.hasApiKey ? " · clé créée" : ""}</div>}
-                    </div>
-                  </div>
-                ))}
-                {!data?.invitations?.length && <p className="py-3 text-xs text-muted-foreground">Aucune invitation envoyée pour le moment.</p>}
-              </div>
+          <div className="rounded-xl border p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <Mail className="h-4 w-4 text-orange-700" />
+              <h3 className="text-sm font-bold">Invitations récentes au programme partenaire API</h3>
+            </div>
+            <p className="text-xs leading-5 text-muted-foreground">
+              Pour inviter un utilisateur, ouvre sa fiche dans la liste des utilisateurs, clique sur E-mail ou Notification, puis sélectionne le modèle « Inviter à rejoindre le programme partenaire API ». Le nom, l’adresse et les informations connues du compte sont repris automatiquement ici après l’envoi.
+            </p>
+            <div className="overflow-x-auto rounded-lg border">
+              <table className="w-full min-w-[620px] text-xs">
+                <thead className="bg-slate-50 text-slate-600">
+                  <tr>
+                    <th className="p-3 text-left">Utilisateur invité</th>
+                    <th className="p-3 text-left">Canal</th>
+                    <th className="p-3 text-left">Date d’envoi</th>
+                    <th className="p-3 text-left">État</th>
+                    <th className="p-3 text-left">Compte Texerra</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(data?.invitations ?? []).slice(0, 20).map((invitation) => (
+                    <tr key={invitation.id} className="border-t">
+                      <td className="p-3">
+                        <div className="font-semibold text-slate-800">{invitation.name || "Utilisateur Texerra"}</div>
+                        <div className="mt-1 text-slate-500">{invitation.email || "Aucune adresse e-mail enregistrée"}</div>
+                      </td>
+                      <td className="p-3">{invitation.channel === "push" ? "Notification" : "E-mail"}</td>
+                      <td className="p-3 whitespace-nowrap text-slate-500">{dateLabel(invitation.createdAt)}</td>
+                      <td className="p-3">
+                        <span className={"font-semibold " + (invitation.status === "sent" ? "text-emerald-700" : invitation.status === "failed" ? "text-red-700" : "text-amber-700")}>
+                          {invitation.status === "sent" ? "Envoyée" : invitation.status === "failed" ? "Échec" : "En traitement"}
+                        </span>
+                      </td>
+                      <td className="p-3">{invitation.registered ? invitation.hasApiKey ? "Clé API déjà créée" : "Compte existant" : "Compte non retrouvé"}</td>
+                    </tr>
+                  ))}
+                  {!data?.invitations?.length && <tr><td colSpan={5} className="p-5 text-center text-muted-foreground">Aucune invitation API envoyée pour le moment.</td></tr>}
+                </tbody>
+              </table>
             </div>
           </div>
         </>
