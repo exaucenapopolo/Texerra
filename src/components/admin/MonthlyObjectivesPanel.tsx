@@ -162,6 +162,7 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
   }, [load]);
 
   async function saveObjectives() {
+    if (!hasUnsavedChanges) return;
     const parsed = {} as Record<MetricKey, number>;
     for (const metric of METRICS) {
       const normalized = targets[metric.key].trim().replace(",", ".");
@@ -263,6 +264,13 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
       setResetting(false);
     }
   }
+
+  const hasUnsavedChanges = Boolean(data && METRICS.some((metric) => {
+    const currentText = targets[metric.key].trim().replace(",", ".");
+    const currentValue = Number(currentText);
+    const savedValue = Number(data.targets?.[metric.key] ?? 0);
+    return !currentText || !Number.isFinite(currentValue) || currentValue !== savedValue;
+  }));
 
   const previousMonthLabel = data?.period?.previousMonth
     ? monthLabel(data.period.previousMonth)
@@ -404,10 +412,10 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
               <button
                 type="button"
                 onClick={() => void saveObjectives()}
-                disabled={saving}
-                className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                disabled={saving || loading || !hasUnsavedChanges}
+                className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                {saving ? "Enregistrement…" : "Confirmer et enregistrer cette proposition"}
+                {saving ? "Enregistrement…" : hasUnsavedChanges ? "Confirmer et enregistrer cette proposition" : "Cette proposition ne change pas les objectifs"}
               </button>
             </div>
           </div>
@@ -425,6 +433,8 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
                 onChange={(event) => {
                   setTargets((current) => ({ ...current, [metric.key]: event.target.value }));
                   setProposal(null);
+                  setNotice(null);
+                  setError(null);
                 }}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
               />
@@ -438,10 +448,15 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
             <button
               type="button"
               onClick={() => void saveObjectives()}
-              disabled={saving || loading}
-              className="rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
+              disabled={saving || loading || !hasUnsavedChanges}
+              title={hasUnsavedChanges ? "Enregistrer les changements apportés aux objectifs" : "Les objectifs affichés correspondent déjà aux valeurs enregistrées."}
+              className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-100 ${
+                hasUnsavedChanges
+                  ? "border-orange-600 bg-orange-600 text-white hover:bg-orange-700 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200"
+                  : "border-emerald-200 bg-emerald-50 text-emerald-800"
+              }`}
             >
-              {saving ? "Enregistrement…" : "Enregistrer les objectifs"}
+              {saving ? "Enregistrement…" : hasUnsavedChanges ? "Enregistrer les modifications" : data?.hasObjective ? "✓ Objectifs enregistrés" : "Aucune modification à enregistrer"}
             </button>
           )}
         </div>
