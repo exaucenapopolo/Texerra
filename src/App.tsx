@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Switch, Route, useLocation, Router as WouterRouter, Redirect, Link } from "wouter";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, dehydrate, hydrate } from "@tanstack/react-query";
+import { isPublicCacheableQuery, PUBLIC_QUERY_CACHE_KEY, PUBLIC_QUERY_CACHE_MAX_AGE } from "./lib/offline-persistence";
 import { motion } from "framer-motion";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -46,7 +47,42 @@ const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 const ADMIN_EMAIL = "exaucenapopolo2@gmail.com";
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 1, staleTime: 30_000 } },
+  defaultOptions: {
+    queries: { retry: 1, staleTime: 30_000, networkMode: "offlineFirst" },
+    mutations: { networkMode: "online" },
+  },
+});
+
+// Cache local limité aux catalogues publics : aucune donnée privée, solde,
+// commande, recharge ou réponse d'authentification n'est persistée ici.
+try {
+  const raw = localStorage.getItem(PUBLIC_QUERY_CACHE_KEY);
+  if (raw) {
+    const saved = JSON.parse(raw) as { savedAt?: number; state?: ReturnType<typeof dehydrate> };
+    if (saved.savedAt && Date.now() - saved.savedAt <= PUBLIC_QUERY_CACHE_MAX_AGE && saved.state) {
+      hydrate(queryClient, saved.state);
+    } else {
+      localStorage.removeItem(PUBLIC_QUERY_CACHE_KEY);
+    }
+  }
+} catch {
+  try { localStorage.removeItem(PUBLIC_QUERY_CACHE_KEY); } catch {}
+}
+
+let cacheWriteTimer: ReturnType<typeof setTimeout> | undefined;
+queryClient.getQueryCache().subscribe(() => {
+  if (cacheWriteTimer) clearTimeout(cacheWriteTimer);
+  cacheWriteTimer = setTimeout(() => {
+    try {
+      const state = dehydrate(queryClient, {
+        shouldDehydrateQuery: (query) =>
+          query.state.status === "success" && isPublicCacheableQuery(query.queryKey),
+      });
+      localStorage.setItem(PUBLIC_QUERY_CACHE_KEY, JSON.stringify({ savedAt: Date.now(), state }));
+    } catch {
+      // Quota/storage errors must never block the application.
+    }
+  }, 250);
 });
 
 function GoogleIcon() {
@@ -768,8 +804,63 @@ function AffiliateAdminRoute({ component: Component }: { component: React.Compon
 }
 
 function AppRoutes() {
-  const [, setLocation] = useLocation();
-  void setLocation;
+  const [location, setLocation] = useLocation();
+  const locationRef = useRef(location);
+  const restoredRef = useRef(false);
+
+  // Mémorise la dernière page de l'espace utilisateur et sa position.
+  // Les pages sensibles (connexion, administration, paiement externe) sont exclues.
+  useEffect(() => {
+    locationRef.current = location;
+    const allowed = (path: string) =>
+      ["/dashboard", "/order", "/wallet", "/developers", "/faq", "/partners"].some(
+        (route) => path === route || path.startsWith(route + "/"),
+      );
+    if (!restoredRef.current) {
+      restoredRef.current = true;
+      try {
+        const saved = JSON.parse(localStorage.getItem("texerra:last-navigation:v1") || "null") as
+          { path?: string; scrollY?: number; updatedAt?: number } | null;
+        const currentPath = window.location.pathname;
+        const hasReturnParams = window.location.search.length > 0;
+        if (saved?.path && allowed(saved.path) && !hasReturnParams &&
+            currentPath !== "/sign-in" && currentPath !== "/sign-up") {
+          setLocation(saved.path);
+          locationRef.current = saved.path;
+        }
+      } catch {}
+    }
+    if (!allowed(location)) {
+      window.scrollTo(0, 0);
+      return;
+    }
+    let restoreFrame = window.requestAnimationFrame(() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem("texerra:scroll-positions:v1") || "{}") as Record<string, number>;
+        window.scrollTo({ top: Math.max(0, saved[location] || 0), behavior: "instant" as ScrollBehavior });
+      } catch {}
+    });
+    const save = () => {
+      try {
+        const raw = localStorage.getItem("texerra:scroll-positions:v1");
+        const positions = raw ? JSON.parse(raw) as Record<string, number> : {};
+        positions[location] = window.scrollY;
+        const entries = Object.entries(positions).slice(-20);
+        localStorage.setItem("texerra:scroll-positions:v1", JSON.stringify(Object.fromEntries(entries)));
+        localStorage.setItem("texerra:last-navigation:v1", JSON.stringify({
+          path: location, scrollY: window.scrollY, updatedAt: Date.now(),
+        }));
+      } catch {}
+    };
+    window.addEventListener("scroll", save, { passive: true });
+    window.addEventListener("pagehide", save);
+    return () => {
+      window.cancelAnimationFrame(restoreFrame);
+      save();
+      window.removeEventListener("scroll", save);
+      window.removeEventListener("pagehide", save);
+    };
+  }, [location, setLocation]);
 
   // ➕ NOUVEAU : capture le ?ref= et déclenche le claim après auth
   useAffiliateCapture();
