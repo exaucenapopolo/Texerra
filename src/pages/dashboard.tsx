@@ -16,6 +16,7 @@ import { ServiceMark, SimCardGlyph } from "../components/service-mark";
 import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query";
 import { CURRENCIES, getCurrency } from "../lib/currencies";
 import { isWebPushConfigured, requestTexerraPush, disableTexerraPush } from "../lib/push-notifications";
+import ApiKeyManager from "../components/api-key-manager";
 
 /* ────────────────────────────────────────────────────────────────── */
 /* Palette stricte                                                    */
@@ -1589,6 +1590,8 @@ function ProfileTab({ me }: { me: UserProfile }) {
             )}
           </div>
 
+          <ApiKeyManager />
+
           <section className="rounded-2xl p-5 sm:p-6 space-y-4" style={{ background: BRAND.surface, border: "1px solid " + BRAND.border }}>
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style={{ background: BRAND.coolSoft, color: BRAND.cool }}>
@@ -1917,8 +1920,14 @@ export default function Dashboard() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get("section") !== "history") return;
+    const section = params.get("section");
 
+    if (section === "profile") {
+      setTab("profile");
+      return;
+    }
+
+    if (section !== "history") return;
     setTab("orders");
     const timer = window.setTimeout(() => {
       document.getElementById("order-history")?.scrollIntoView({
