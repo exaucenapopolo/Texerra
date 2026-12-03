@@ -327,7 +327,12 @@ export async function checkOrder(orderId: number): Promise<{ status: "waiting" |
 
 /** Cancel an order (refund) */
 export async function cancelOrder(orderId: number): Promise<void> {
-  await call({ action: "setStatus", id: orderId, status: 8 }); // 8 = cancel
+  const response = (await call({ action: "setStatus", id: orderId, status: 8 })).trim();
+  // ACCESS_CANCEL est la confirmation positive du fournisseur. Toute autre
+  // réponse (y compris BAD_STATUS / BAD_KEY) doit empêcher le remboursement.
+  if (response !== "ACCESS_CANCEL") {
+    throw new Error("grizzly_cancel_not_confirmed:" + response.slice(0, 120));
+  }
 }
 
 /** Mark order as finished / number used */
