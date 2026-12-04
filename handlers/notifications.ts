@@ -163,7 +163,7 @@ router.post("/scheduled/order-poll", async (req: Request, res: Response) => {
         }
 
         if (providerReleaseConfirmed) {
-          const refunded = await atomicRefundOrder(orderId, userId, Number(order.priceNum ?? order.price ?? 0), "expired");
+          const refunded = await atomicRefundOrder(orderId, userId, "expired", true);
           if (refunded) expired++;
         } else {
           errors++;
