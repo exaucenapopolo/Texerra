@@ -18,6 +18,7 @@ import { requireAuth } from "../lib/requireAuth.js";
 import { createCommissionForOrder } from "../lib/affiliate-commission.js";
 import { sendUserPush } from "../lib/push-notifications.js";
 import { recordUserCommunication } from "../lib/user-communication-history.js";
+import { getOrderCancellationRemainingMs } from "../lib/order-cancellation.js";
 
 const router = Router();
 
@@ -92,38 +93,57 @@ function extractCostUsd(
 export async function atomicRefundOrder(
   orderId: string,
   userId: string,
-  priceNum: number,
-  newStatus: "cancelled" | "expired"
+  newStatus: "cancelled" | "expired",
+  providerCancellationConfirmed: boolean
 ): Promise<boolean> {
+  if (providerCancellationConfirmed !== true) return false;
+
   const orderRef = firestoreDb.collection("orders").doc(orderId);
   const userRef = firestoreDb.collection("users").doc(userId);
+  const refundRef = firestoreDb.collection("order_refunds").doc(orderId);
 
   return await firestoreDb.runTransaction(async (transaction) => {
     const orderDoc = await transaction.get(orderRef);
     if (!orderDoc.exists) return false;
-
     const orderData = orderDoc.data();
-    if (!orderData || (orderData.status !== "active" && orderData.status !== "pending_payment")) {
-      return false;
-    }
+    if (!orderData || orderData.userId !== userId ||
+        (orderData.status !== "active" && orderData.status !== "pending_payment") ||
+        orderData.refundedAt || orderData.refundedAmount !== undefined) return false;
 
+    const refundDoc = await transaction.get(refundRef);
+    if (refundDoc.exists) return false;
     const userDoc = await transaction.get(userRef);
-    const currentBalance = userDoc.exists ? parseFloat(userDoc.data()?.balance ?? "0") : 0;
+    if (!userDoc.exists) return false;
 
+    // Prix enregistré au moment de l'achat : aucune somme venant du client HTTP.
+    const paidAmount = Number.parseFloat(String(orderData.price ?? orderData.priceNum ?? ""));
+    const currentBalance = Number.parseFloat(String(userDoc.data()?.balance ?? ""));
+    if (!Number.isFinite(paidAmount) || paidAmount <= 0 ||
+        !Number.isFinite(currentBalance) || currentBalance < 0) return false;
+
+    const refundAmount = Number(paidAmount.toFixed(4));
+    const now = new Date().toISOString();
+    const currency = String(orderData.currency ?? "EUR");
     transaction.update(orderRef, {
       status: newStatus,
-      updatedAt: new Date().toISOString(),
+      refundedAmount: refundAmount.toFixed(4),
+      refundCurrency: currency,
+      refundReason: newStatus,
+      refundedAt: now,
+      providerCancellationConfirmedAt: now,
+      updatedAt: now,
     });
-
-    transaction.set(
-      userRef,
-      {
-        balance: (currentBalance + priceNum).toFixed(4),
-        updatedAt: new Date().toISOString(),
-      },
-      { merge: true }
-    );
-
+    transaction.update(userRef, {
+      balance: (currentBalance + refundAmount).toFixed(4),
+      updatedAt: now,
+    });
+    // Écriture unique et atomique : empêche un deuxième recrédit de la commande.
+    transaction.set(refundRef, {
+      orderId, userId, amount: refundAmount.toFixed(4), currency,
+      status: "completed", reason: newStatus,
+      externalOrderId: String(orderData.externalOrderId ?? ""),
+      providerCancellationConfirmed: true, createdAt: now,
+    });
     return true;
   });
 }
@@ -338,7 +358,7 @@ router.get("/:id", requireAuth, async (req, res) => {
 
     if (providerReleaseConfirmed) {
       const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
-      if (refund > 0) await atomicRefundOrder(orderId, userId, refund, "expired");
+      if (refund > 0) await atomicRefundOrder(orderId, userId, "expired", true);
       const freshDoc = await orderRef.get();
       const freshData = freshDoc.data()!;
       res.json({ ...freshData, price: freshData.price ? parseFloat(freshData.price) : null });
@@ -496,7 +516,7 @@ router.get("/:id", requireAuth, async (req, res) => {
 
       if (result.status === "cancelled") {
         if (order.price && order.userId) {
-          await atomicRefundOrder(orderId, order.userId, parseFloat(order.price), "expired");
+          await atomicRefundOrder(orderId, order.userId, "expired", true);
         }
         const freshDoc = await orderRef.get();
         const freshData = freshDoc.data()!;
@@ -536,31 +556,57 @@ router.post("/:id/cancel", requireAuth, async (req, res) => {
       return;
     }
 
-    const externalOrderId = order.externalOrderId ? Number.parseInt(String(order.externalOrderId), 10) : null;
-    if (order.status === "active" && (!externalOrderId || !Number.isSafeInteger(externalOrderId))) {
-      res.status(409).json({ error: "La référence fournisseur est absente. Aucun remboursement automatique n'a été effectué ; contactez le support." });
+    // Contrôle sur createdAt en base, jamais sur une valeur envoyée par le navigateur.
+    const cancellationRemainingMs = getOrderCancellationRemainingMs(order.createdAt);
+    if (cancellationRemainingMs === null) {
+      res.status(409).json({ error: "La date de création de cette commande est invalide. Contactez le support ; aucun remboursement n'a été effectué." });
+      return;
+    }
+    if (cancellationRemainingMs > 0) {
+      res.status(409).json({
+        error: "L'annulation sera disponible 5 minutes après la création de la commande.",
+        retryAfterSeconds: Math.ceil(cancellationRemainingMs / 1000),
+      });
       return;
     }
 
-    if (externalOrderId) {
-      try {
-        const providerStatus = await checkOrder(externalOrderId);
-        if (providerStatus.status === "received" && providerStatus.code) {
-          res.status(409).json({ error: "Le SMS est déjà arrivé. Actualisez la commande pour récupérer le code ; aucun remboursement n'a été effectué." });
-          return;
-        }
-        if (providerStatus.status !== "cancelled") {
-          await cancelOrder(externalOrderId);
-        }
-      } catch (cancelError) {
-        console.error("[orders] Provider cancellation not confirmed; refund withheld:", cancelError);
-        res.status(503).json({ error: "Le fournisseur n'a pas confirmé l'annulation. Votre solde n'a pas été recrédité ; réessayez ou contactez le support." });
-        return;
-      }
+    const refundAmount = Number.parseFloat(String(order.price ?? order.priceNum ?? ""));
+    if (!Number.isFinite(refundAmount) || refundAmount <= 0) {
+      res.status(409).json({ error: "Le montant payé n'est pas vérifiable. Aucun remboursement n'a été effectué ; contactez le support." });
+      return;
+    }
+    const externalOrderId = order.externalOrderId ? Number.parseInt(String(order.externalOrderId), 10) : Number.NaN;
+    if (!Number.isSafeInteger(externalOrderId) || externalOrderId <= 0) {
+      res.status(409).json({ error: "La référence fournisseur est absente ou invalide. Aucun remboursement automatique n'a été effectué ; contactez le support." });
+      return;
     }
 
-    const refundAmount = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
-    const refunded = await atomicRefundOrder(orderId, userId, Number.isFinite(refundAmount) ? refundAmount : 0, "cancelled");
+    let providerCancellationConfirmed = false;
+    try {
+      const providerStatus = await checkOrder(externalOrderId);
+      if (providerStatus.status === "received" && providerStatus.code) {
+        res.status(409).json({ error: "Le SMS est déjà arrivé. Actualisez la commande pour récupérer le code ; aucun remboursement n'a été effectué." });
+        return;
+      }
+      if (providerStatus.status === "cancelled") {
+        providerCancellationConfirmed = true;
+      } else {
+        // cancelOrder n'accepte que la confirmation ACCESS_CANCEL du fournisseur.
+        await cancelOrder(externalOrderId);
+        providerCancellationConfirmed = true;
+      }
+    } catch (cancelError) {
+      console.error("[orders] Provider cancellation not confirmed; refund withheld:", cancelError);
+      res.status(503).json({ error: "Le fournisseur n'a pas confirmé l'annulation. Votre solde n'a pas été recrédité ; réessayez ou contactez le support." });
+      return;
+    }
+
+    if (!providerCancellationConfirmed) {
+      res.status(503).json({ error: "L'annulation du fournisseur n'est pas confirmée. Aucun remboursement n'a été effectué." });
+      return;
+    }
+
+    const refunded = await atomicRefundOrder(orderId, userId, "cancelled", true);
     if (!refunded) {
       const latestDoc = await orderRef.get();
       const latestData = latestDoc.data() ?? order;
