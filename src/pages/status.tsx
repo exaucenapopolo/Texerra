@@ -16,7 +16,11 @@ const statusMeta = {
 };
 
 export default function StatusPage() {
-  useMeta({ title: "État des services — Texerra SMS", description: "Consultez l’état actuel de l’API Texerra, du catalogue et des stocks de numéros.", canonical: "https://texerra.site/status" });
+  useMeta({
+    title: "État des services — Texerra SMS",
+    description: "Consultez l’état actuel de l’API Texerra, du catalogue et des stocks de numéros.",
+    canonical: "https://texerra.site/status",
+  });
   const query = useQuery<StatusResponse>({
     queryKey: ["/api/status"],
     queryFn: async () => {
@@ -25,38 +29,82 @@ export default function StatusPage() {
       return response.json();
     },
     refetchInterval: 60_000,
-    staleTime: 20_000,
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
   });
+
   const overall = query.data?.overall ?? (query.isError ? "unavailable" : "degraded");
   const meta = statusMeta[overall];
   const OverallIcon = meta.icon;
+
   return (
-    <main className="min-h-[70vh] bg-[#f7f5ef] px-4 py-10 sm:py-14">
-      <div className="mx-auto max-w-3xl">
-        <div className="mb-7">
-          <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#b95634]">Transparence & disponibilité</p>
-          <h1 className="mt-2 text-3xl font-black tracking-tight text-[#29231f] sm:text-4xl">État des services</h1>
-          <p className="mt-3 max-w-2xl text-sm leading-6 text-[#625b52]">Suivez les informations de disponibilité de Texerra et du catalogue de numéros. Les stocks peuvent varier selon le pays et le service.</p>
-        </div>
-        <section className={`rounded-2xl border p-5 sm:p-6 ${meta.tone}`}>
-          <div className="flex items-center gap-3">
-            <OverallIcon className="h-7 w-7 shrink-0"/>
-            <div className="min-w-0"><p className="text-xs font-semibold uppercase tracking-wider opacity-75">État général</p><h2 className="text-xl font-extrabold">{meta.label}</h2></div>
-            <button type="button" onClick={() => void query.refetch()} disabled={query.isFetching} className="ml-auto inline-flex items-center gap-2 rounded-xl border border-current/20 bg-white/70 px-3 py-2 text-xs font-bold disabled:opacity-50"><RefreshCw className={`h-3.5 w-3.5 ${query.isFetching ? "animate-spin" : ""}`}/> Actualiser</button>
+    <main className="min-h-[70vh] w-full min-w-0 bg-[#f7f5ef] px-3.5 py-7 sm:px-5 sm:py-10">
+      <div className="mx-auto w-full min-w-0 max-w-3xl">
+        <header className="mb-6 text-center sm:mb-7">
+          <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#b95634] sm:text-xs sm:tracking-[0.2em]">Transparence & disponibilité</p>
+          <h1 className="mt-2 text-2xl font-black tracking-tight text-[#29231f] sm:text-4xl">État des services</h1>
+          <p className="mx-auto mt-3 max-w-2xl text-sm leading-6 text-[#625b52]">Suivez les informations de disponibilité de Texerra et du catalogue de numéros. Les stocks peuvent varier selon le pays et le service.</p>
+        </header>
+
+        <section className={`w-full min-w-0 rounded-2xl border p-4 sm:p-6 ${meta.tone}`}>
+          <div className="flex min-w-0 flex-col items-center gap-3 text-center sm:flex-row sm:text-left">
+            <OverallIcon className="h-7 w-7 shrink-0" />
+            <div className="min-w-0 w-full flex-1">
+              <p className="text-xs font-semibold uppercase tracking-wider opacity-75">État général</p>
+              <h2 className="mt-0.5 text-xl font-extrabold">{meta.label}</h2>
+            </div>
+            <button type="button" onClick={() => void query.refetch()} disabled={query.isFetching} className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-current/20 bg-white/75 px-4 py-2.5 text-xs font-bold disabled:opacity-50 sm:ml-auto sm:w-auto">
+              <RefreshCw className={`h-3.5 w-3.5 ${query.isFetching ? "animate-spin" : ""}`} />
+              {query.isFetching ? "Actualisation…" : "Actualiser"}
+            </button>
           </div>
-          {query.data?.checkedAt && <p className="mt-3 flex items-center gap-1.5 text-xs opacity-80"><Clock3 className="h-3.5 w-3.5"/> Dernière vérification : {new Date(query.data.checkedAt).toLocaleString("fr-FR")}</p>}
+          {query.data?.checkedAt && <p className="mt-3 flex min-w-0 items-start justify-center gap-1.5 break-words text-center text-xs opacity-80 sm:justify-start sm:text-left"><Clock3 className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span>Dernière vérification : {new Date(query.data.checkedAt).toLocaleString("fr-FR")}</span></p>}
         </section>
-        <section className="mt-5 space-y-3">
-          {query.isLoading ? <div className="rounded-2xl border border-[#e4ded3] bg-white p-5 text-sm text-[#625b52]">Vérification des services…</div> : (query.data?.components ?? []).map((component) => {
+
+        <section className="mt-4 w-full min-w-0 space-y-3">
+          {query.isLoading ? (
+            <div className="rounded-2xl border border-[#e4ded3] bg-white p-5 text-center text-sm text-[#625b52]">Vérification des services…</div>
+          ) : (query.data?.components ?? []).map((component) => {
             const itemMeta = statusMeta[component.status];
             const Icon = itemMeta.icon;
-            return <div key={component.id} className="flex items-start gap-3 rounded-2xl border border-[#e4ded3] bg-white p-4 sm:p-5"><Icon className={`mt-0.5 h-5 w-5 shrink-0 ${component.status === "operational" ? "text-emerald-600" : component.status === "degraded" ? "text-amber-600" : "text-red-600"}`}/><div className="min-w-0 flex-1"><h3 className="text-sm font-bold text-[#29231f]">{component.label}</h3><p className="mt-1 text-xs leading-5 text-[#625b52]">{component.detail}</p></div><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${itemMeta.tone}`}>{itemMeta.label}</span></div>;
+            return (
+              <article key={component.id} className="flex w-full min-w-0 flex-col items-center gap-2 rounded-2xl border border-[#e4ded3] bg-white p-4 text-center sm:flex-row sm:items-start sm:gap-3 sm:p-5 sm:text-left">
+                <Icon className={`h-5 w-5 shrink-0 ${component.status === "operational" ? "text-emerald-600" : component.status === "degraded" ? "text-amber-600" : "text-red-600"}`} />
+                <div className="min-w-0 w-full flex-1">
+                  <h3 className="break-words text-sm font-bold text-[#29231f]">{component.label}</h3>
+                  <p className="mt-1 break-words text-xs leading-5 text-[#625b52]">{component.detail}</p>
+                </div>
+                <span className={`inline-flex max-w-full shrink-0 items-center justify-center rounded-full px-2.5 py-1 text-[10px] font-bold ${itemMeta.tone}`}>{itemMeta.label}</span>
+              </article>
+            );
           })}
-          {query.isError && <p className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">Les informations d’état ne sont pas accessibles pour le moment.</p>}
+          {query.isError && <p className="rounded-xl border border-red-200 bg-red-50 p-4 text-center text-sm text-red-700">Les informations d’état ne sont pas accessibles pour le moment.</p>}
         </section>
-        {query.data?.metrics && <section className="mt-5 grid grid-cols-3 gap-2"><div className="rounded-xl border border-[#e4ded3] bg-white p-3 text-center"><div className="text-xl font-black text-[#29231f]">{query.data.metrics.services}</div><div className="mt-1 text-[10px] text-[#625b52]">Services en stock</div></div><div className="rounded-xl border border-[#e4ded3] bg-white p-3 text-center"><div className="text-xl font-black text-[#29231f]">{query.data.metrics.countries}</div><div className="mt-1 text-[10px] text-[#625b52]">Pays en stock</div></div><div className="rounded-xl border border-[#e4ded3] bg-white p-3 text-center"><div className="text-xl font-black text-[#29231f]">{query.data.metrics.availableNumbers.toLocaleString("fr-FR")}</div><div className="mt-1 text-[10px] text-[#625b52]">Numéros visibles</div></div></section>}
-        <div className="mt-8 flex flex-wrap gap-3"><Link href="/faq" className="rounded-xl bg-[#29231f] px-4 py-3 text-xs font-bold text-white">Consulter l’aide</Link><Link href="/dashboard" className="rounded-xl border border-[#d8d0c4] bg-white px-4 py-3 text-xs font-bold text-[#29231f]">Mon tableau de bord</Link></div>
-        <p className="mt-5 text-[11px] leading-5 text-[#81796f]">Cette page présente une vérification à l’instant où elle est effectuée. Elle ne constitue pas un historique de disponibilité ni une garantie de stock pour une commande future.</p>
+
+        {query.data?.metrics && (
+          <section className="mt-4 grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="min-w-0 rounded-xl border border-[#e4ded3] bg-white p-4 text-center">
+              <div className="break-words text-2xl font-black tabular-nums text-[#29231f]">{query.data.metrics.services.toLocaleString("fr-FR")}</div>
+              <div className="mt-1 text-xs text-[#625b52]">Services en stock</div>
+            </div>
+            <div className="min-w-0 rounded-xl border border-[#e4ded3] bg-white p-4 text-center">
+              <div className="break-words text-2xl font-black tabular-nums text-[#29231f]">{query.data.metrics.countries.toLocaleString("fr-FR")}</div>
+              <div className="mt-1 text-xs text-[#625b52]">Pays en stock</div>
+            </div>
+            <div className="min-w-0 rounded-xl border border-[#e4ded3] bg-white p-4 text-center">
+              <div className="break-all text-2xl font-black tabular-nums text-[#29231f]">{query.data.metrics.availableNumbers.toLocaleString("fr-FR")}</div>
+              <div className="mt-1 text-xs text-[#625b52]">Numéros visibles</div>
+            </div>
+          </section>
+        )}
+
+        <div className="mt-6 flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-center">
+          <Link href="/faq" className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-[#29231f] px-4 py-3 text-center text-xs font-bold text-white sm:w-auto">Consulter l’aide</Link>
+          <Link href="/dashboard" className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-[#d8d0c4] bg-white px-4 py-3 text-center text-xs font-bold text-[#29231f] sm:w-auto">Mon tableau de bord</Link>
+        </div>
+
+        <p className="mt-5 break-words text-center text-[11px] leading-5 text-[#81796f]">Cette page présente une vérification à l’instant où elle est effectuée. Elle ne constitue pas un historique de disponibilité ni une garantie de stock pour une commande future.</p>
       </div>
     </main>
   );

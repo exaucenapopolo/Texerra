@@ -178,8 +178,8 @@ export default function ApiResellersPanel({ token }: { token: string | null }) {
               </div>
               <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher un nom, e-mail ou préfixe…" className="w-full sm:w-72 rounded-lg border px-3 py-2 text-xs" />
             </div>
-            <div className="overflow-x-auto rounded-xl border">
-              <table className="w-full min-w-[1220px] text-xs">
+            <div className="overflow-hidden rounded-xl border">
+              <table className="w-full min-w-0 table-fixed text-xs">
                 <thead className="bg-slate-50 text-slate-600">
                   <tr>
                     <th className="p-3 text-left">Compte</th>
@@ -237,8 +237,8 @@ export default function ApiResellersPanel({ token }: { token: string | null }) {
             <p className="text-xs leading-5 text-muted-foreground">
               Pour inviter un utilisateur, ouvre sa fiche dans la liste des utilisateurs, clique sur E-mail ou Notification, puis sélectionne le modèle « Inviter à rejoindre le programme partenaire API ». Le nom, l’adresse et les informations connues du compte sont repris automatiquement ici après l’envoi.
             </p>
-            <div className="overflow-x-auto rounded-lg border">
-              <table className="w-full min-w-[620px] text-xs">
+            <div className="overflow-hidden rounded-lg border">
+              <table className="w-full min-w-0 table-fixed text-xs">
                 <thead className="bg-slate-50 text-slate-600">
                   <tr>
                     <th className="p-3 text-left">Utilisateur invité</th>

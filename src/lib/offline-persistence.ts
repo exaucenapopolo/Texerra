@@ -41,7 +41,7 @@ export function usePersistentState<T>(
 }
 
 export const PUBLIC_QUERY_CACHE_KEY = "texerra:public-query-cache:v1";
-export const PUBLIC_QUERY_CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+export const PUBLIC_QUERY_CACHE_MAX_AGE = 30 * 60 * 1000;
 
 export function isPublicCacheableQuery(queryKey: readonly unknown[]): boolean {
   const endpoint = typeof queryKey[0] === "string" ? queryKey[0] : "";

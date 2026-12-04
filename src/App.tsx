@@ -55,7 +55,7 @@ const ADMIN_EMAIL = "exaucenapopolo2@gmail.com";
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { retry: 1, staleTime: 30_000, gcTime: 7 * 24 * 60 * 60_000, networkMode: "offlineFirst" },
+    queries: { retry: 1, staleTime: 30_000, gcTime: 60 * 60_000, networkMode: "offlineFirst", refetchOnMount: "always", refetchOnReconnect: true, refetchOnWindowFocus: true },
     mutations: { networkMode: "online" },
   },
 });

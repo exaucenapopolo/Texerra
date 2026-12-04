@@ -276,8 +276,11 @@ export default function Order() {
     enabled: isSignedIn,
   });
 
+  const favoritesQueryKey = ["/api/me/favorites", firebaseUser?.uid] as const;
+  const [favoritesError, setFavoritesError] = useState("");
+
   const { data: favoriteIds = [] } = useQuery<string[]>({
-    queryKey: ["/api/me/favorites", firebaseUser?.uid],
+    queryKey: favoritesQueryKey,
     queryFn: async () => {
       const result = await fetchApi<{ serviceIds?: string[] }>("/api/me/favorites", await getToken());
       return Array.isArray(result.serviceIds) ? result.serviceIds : [];
@@ -298,7 +301,24 @@ export default function Order() {
       if (!response.ok) throw new Error(payload.error || "Impossible d’enregistrer vos favoris.");
       return Array.isArray(payload.serviceIds) ? payload.serviceIds as string[] : serviceIds;
     },
-    onSuccess: (serviceIds) => queryClient.setQueryData(["/api/me/favorites", firebaseUser?.uid], serviceIds),
+    onMutate: async (serviceIds) => {
+      setFavoritesError("");
+      await queryClient.cancelQueries({ queryKey: favoritesQueryKey });
+      const previous = queryClient.getQueryData<string[]>(favoritesQueryKey) ?? [];
+      queryClient.setQueryData(favoritesQueryKey, serviceIds);
+      return { previous };
+    },
+    onError: (error, _serviceIds, context) => {
+      queryClient.setQueryData(favoritesQueryKey, context?.previous ?? []);
+      setFavoritesError(error instanceof Error ? error.message : "Vos favoris n’ont pas pu être enregistrés. Réessayez.");
+    },
+    onSuccess: (serviceIds) => {
+      queryClient.setQueryData(favoritesQueryKey, serviceIds);
+      setFavoritesError("");
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: favoritesQueryKey });
+    },
   });
 
   const toggleFavorite = (service: Service) => {
@@ -585,13 +605,13 @@ export default function Order() {
   return (
     <div className="min-h-[calc(100dvh-140px)] max-w-6xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6">
       <motion.div
-        className="flex items-center gap-2 mb-6 sm:mb-8 overflow-x-auto pb-1"
+        className="grid grid-cols-1 min-[420px]:grid-cols-3 items-center gap-2 mb-6 sm:mb-8"
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4, delay: 0.1 }}
       >
         {steps.map((s, i) => (
-          <div key={s.id} className="flex items-center gap-2 shrink-0">
+          <div key={s.id} className="flex min-w-0 items-center justify-center gap-2">
             <motion.div
               className={`flex items-center gap-2 px-3 sm:px-3.5 py-2 rounded-xl text-sm font-semibold transition-all ${
                 step === s.id
@@ -667,8 +687,10 @@ export default function Order() {
                 )}
               </div>
 
+              {favoritesError && <p role="alert" className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs leading-5 text-red-700">{favoritesError}</p>}
+
               {/* Filtres de catégories */}
-              <div className="flex gap-1.5 overflow-x-auto pb-2 mb-3 -mx-1 px-1 scrollbar-thin">
+              <div className="flex min-w-0 flex-wrap justify-center gap-1.5 pb-2 mb-3">
                 <button
                   type="button"
                   onClick={() => setShowFavoritesOnly((value) => !value)}

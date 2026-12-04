@@ -69,6 +69,13 @@ export default function PwaManager() {
       if (reloadAfterUpdate.current) window.location.reload();
     };
 
+    const checkForServiceWorkerUpdate = () => {
+      if (document.visibilityState !== "visible" || !("serviceWorker" in navigator)) return;
+      void navigator.serviceWorker.getRegistration(import.meta.env.BASE_URL)
+        .then((registration) => registration?.update())
+        .catch(() => undefined);
+    };
+
     let hubspotContainer: HTMLElement | null = null;
     let hubspotStyleObserver: MutationObserver | null = null;
 
@@ -124,9 +131,11 @@ export default function PwaManager() {
     window.addEventListener("appinstalled", onAppInstalled);
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
+      document.addEventListener("visibilitychange", checkForServiceWorkerUpdate);
 
       navigator.serviceWorker.register(import.meta.env.BASE_URL + "sw.js", {
         scope: import.meta.env.BASE_URL,
+        updateViaCache: "none",
       }).then((registration) => {
         const revealUpdate = () => {
           if (registration.waiting && navigator.serviceWorker.controller) {
@@ -159,6 +168,7 @@ export default function PwaManager() {
       if ("serviceWorker" in navigator) {
         navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
       }
+      document.removeEventListener("visibilitychange", checkForServiceWorkerUpdate);
     };
   }, []);
 

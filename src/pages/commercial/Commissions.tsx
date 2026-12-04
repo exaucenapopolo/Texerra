@@ -289,7 +289,7 @@ export default function CommercialCommissions() {
 
       {/* ─── TABLEAU COMMISSIONS ─── */}
       <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
-        <div className="hidden md:block overflow-x-auto">
+        <div className="hidden md:block overflow-hidden">
           <table className="w-full text-sm">
             <thead className="bg-gray-50 border-b border-gray-200">
               <tr>

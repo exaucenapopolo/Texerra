@@ -1347,7 +1347,7 @@ function OrderFilters({
 }) {
   return (
     <div
-      className="flex items-center gap-1 overflow-x-auto scrollbar-hide p-1 rounded-xl"
+      className="flex min-w-0 flex-wrap items-center justify-center gap-1 p-1 rounded-xl"
       style={{ background: BRAND.surface, border: `1px solid ${BRAND.border}` }}
     >
       {FILTER_OPTIONS.map(f => {
@@ -1357,7 +1357,7 @@ function OrderFilters({
           <button
             key={f.value}
             onClick={() => onChange(f.value)}
-            className="relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all"
+            className="relative flex min-w-0 items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-center font-semibold transition-all"
             style={
               active
                 ? { background: BRAND.ink, color: "#ffffff" }
@@ -2275,10 +2275,10 @@ export default function Dashboard() {
         </div>
 
         {/* Tabs desktop */}
-        <div className="flex w-fit max-w-full items-center gap-1.5 overflow-x-auto rounded-xl border border-[#ded8ce] bg-[#e8e5dd] p-1 mb-5">
+        <div className="flex w-full max-w-full flex-wrap items-center justify-center gap-1.5 rounded-xl border border-[#ded8ce] bg-[#e8e5dd] p-1 mb-5">
           {tabs.map(t => {
             const isActive = t.id !== "partners" && tab === t.id;
-            const className = "flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap";
+            const className = "flex min-w-0 items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs sm:text-sm text-center font-bold transition-all";
             const style = isActive
               ? { background: BRAND.ink, color: "#ffffff", boxShadow: "0 4px 12px rgba(17,24,39,0.15)" }
               : { background: BRAND.surface, color: BRAND.inkMuted, border: `1px solid ${BRAND.border}` };

@@ -2,7 +2,7 @@ import { Link, useLocation } from "wouter";
 import { createContext, useContext, useState, type ReactNode, type Dispatch, type SetStateAction } from "react";
 import { useAuth } from "../lib/auth-context";
 import { useQuery } from "@tanstack/react-query";
-import { Wallet, LogOut, LayoutDashboard, Menu, X, Plus, ShoppingBag, HelpCircle, ArrowLeft, MessageCircle, Code2, Activity } from "lucide-react";
+import { Wallet, LogOut, LayoutDashboard, Menu, X, Plus, ShoppingBag, HelpCircle, ArrowLeft, MessageCircle, Code2, RefreshCw } from "lucide-react";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
@@ -34,7 +34,6 @@ const APP_NAV = [
   { href: "/wallet", label: "Portefeuille", icon: Wallet },
   { href: "/developers", label: "API", icon: Code2 },
   { href: "/faq", label: "Aide", icon: HelpCircle },
-  { href: "/status", label: "État", icon: Activity },
 ] as const;
 
 function NativeAppShell({
@@ -59,7 +58,8 @@ function NativeAppShell({
     location === "/order" ? "Commander" :
     location === "/wallet" ? "Portefeuille" :
     location === "/developers" ? "API développeurs" :
-    location === "/faq" ? "Centre d’aide" : "Votre espace";
+    location === "/faq" ? "Centre d’aide" :
+    location === "/status" ? "État des services" : "Votre espace";
   const showBackAction = location !== "/dashboard" || Boolean(backAction);
 
   const handleHeaderBack = () => {
@@ -178,6 +178,9 @@ function NativeAppShell({
             </div>
 
             <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
+              <button type="button" onClick={() => window.location.reload()} aria-label="Actualiser cette page" title="Actualiser cette page" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#e5ded3] bg-[#fbf9f4] text-[#74695e] transition-colors hover:border-[#d9c7b7] hover:bg-[#f4ece3] hover:text-[#a94f2d]">
+                <RefreshCw className="h-4 w-4" />
+              </button>
               <Link href="/wallet" className="flex items-center gap-2 rounded-xl border border-[#eee4dc] bg-[#fffaf6] px-3 py-2 transition-colors hover:border-[#e7c4ae] hover:bg-[#fff3eb]">
                 <Wallet className="h-4 w-4 text-[#bd5b35]" />
                 <span className="hidden text-[10px] font-semibold text-[#8c7c70] sm:inline">Solde</span>

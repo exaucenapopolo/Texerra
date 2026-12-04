@@ -707,3 +707,55 @@ a:focus-visible,
 .app-topbar .bg-white {
   background-color: var(--app-surface-raised) !important;
 }
+
+
+/* Responsive integrity: native app pages scroll vertically, never sideways. */
+html,
+body,
+#root {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.app-shell,
+.app-shell main,
+.app-shell main > div,
+.app-shell main section,
+.app-shell main article {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 767px) {
+  .app-shell main [class*="overflow-x-auto"],
+  .app-shell main [class*="overflow-x-scroll"] {
+    overflow-x: clip !important;
+  }
+  .app-shell main pre,
+  .app-shell main code {
+    max-width: 100%;
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .app-shell main table {
+    width: 100% !important;
+    max-width: 100%;
+    min-width: 0 !important;
+    table-layout: fixed;
+  }
+  .app-shell main th,
+  .app-shell main td {
+    min-width: 0;
+    padding: 0.4rem 0.3rem !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    font-size: 0.68rem;
+  }
+  .app-shell main [class*="whitespace-nowrap"] {
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+  }
+}

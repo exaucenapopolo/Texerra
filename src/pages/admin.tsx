@@ -1526,7 +1526,7 @@ export default function AdminPage() {
                 <MiniStat label="Chiffre d'affaires" value={`${Number(servicePerformanceQuery.data.totals.revenue || 0).toFixed(2)} €`} />
                 <MiniStat label="Marge générée" value={`${Number(servicePerformanceQuery.data.totals.margin || 0).toFixed(2)} €`} highlight />
               </div>
-              <div className="overflow-x-auto border rounded-xl">
+              <div className="overflow-hidden border rounded-xl">
                 <table className="w-full text-sm">
                   <thead className="bg-slate-50"><tr><th className="p-3 text-left">Rang</th><th className="p-3 text-left">Service</th><th className="p-3 text-right">Réussites</th><th className="p-3 text-right">Échecs</th><th className="p-3 text-right">Taux de réussite</th><th className="p-3 text-right">Utilisateurs</th><th className="p-3 text-right">Chiffre d'affaires</th><th className="p-3 text-right">Marge</th><th className="p-3 text-right">Part</th></tr></thead>
                   <tbody>
@@ -1548,11 +1548,11 @@ export default function AdminPage() {
                 </table>
               </div>
               <div className="grid gap-4 xl:grid-cols-2">
-                <div className="overflow-x-auto rounded-xl border">
+                <div className="overflow-hidden rounded-xl border">
                   <div className="border-b bg-slate-50 px-3 py-2.5 text-sm font-bold">Performance par pays</div>
                   <table className="w-full text-xs"><thead className="bg-slate-50"><tr><th className="p-2 text-left">Pays</th><th className="p-2 text-right">Tentatives</th><th className="p-2 text-right">Réussites</th><th className="p-2 text-right">Taux</th></tr></thead><tbody>{(servicePerformanceQuery.data.countries||[]).map((country:any)=><tr key={country.countryCode} className="border-t"><td className="p-2 font-semibold">{country.countryName}</td><td className="p-2 text-right">{country.attempts}</td><td className="p-2 text-right">{country.successfulOrders}</td><td className="p-2 text-right">{country.reliable?<span className="font-bold text-emerald-700">{Number(country.successRate).toFixed(1)} %<span className="block text-[10px] font-normal text-gray-400">n={country.sampleSize}</span></span>:<span className="text-gray-400">Insuffisant · n={country.sampleSize}</span>}</td></tr>)}{!servicePerformanceQuery.data.countries?.length&&<tr><td colSpan={4} className="p-4 text-center text-gray-400">Aucune donnée exploitable.</td></tr>}</tbody></table>
                 </div>
-                <div className="overflow-x-auto rounded-xl border">
+                <div className="overflow-hidden rounded-xl border">
                   <div className="border-b bg-slate-50 px-3 py-2.5 text-sm font-bold">Combinaisons service / pays</div>
                   <table className="w-full text-xs"><thead className="bg-slate-50"><tr><th className="p-2 text-left">Service · pays</th><th className="p-2 text-right">Tentatives</th><th className="p-2 text-right">Réussites</th><th className="p-2 text-right">Taux</th></tr></thead><tbody>{(servicePerformanceQuery.data.serviceCountries||[]).slice(0,20).map((pair:any)=><tr key={pair.key} className="border-t"><td className="p-2"><span className="font-semibold">{pair.serviceName}</span><span className="block text-[10px] text-gray-500">{pair.countryName}</span></td><td className="p-2 text-right">{pair.attempts}</td><td className="p-2 text-right">{pair.successfulOrders}</td><td className="p-2 text-right">{pair.reliable?<span className="font-bold text-emerald-700">{Number(pair.successRate).toFixed(1)} %</span>:<span className="text-gray-400">n={pair.sampleSize} · insuffisant</span>}</td></tr>)}{!servicePerformanceQuery.data.serviceCountries?.length&&<tr><td colSpan={4} className="p-4 text-center text-gray-400">Aucune donnée exploitable.</td></tr>}</tbody></table>
                 </div>
@@ -1606,7 +1606,7 @@ export default function AdminPage() {
             </div>
           ) : (
             <>
-              <div className="overflow-x-auto">
+              <div className="overflow-hidden">
                 <table className="w-full text-sm">
                   <thead className="bg-secondary/50">
                     <tr>
@@ -1802,7 +1802,7 @@ export default function AdminPage() {
             </div>
           ) : (
             <>
-              <div className="overflow-x-auto">
+              <div className="overflow-hidden">
                 <table className="w-full text-sm">
                   <thead className="bg-secondary/50">
                     <tr>
@@ -2045,7 +2045,7 @@ export default function AdminPage() {
               </div>
             ) : (
               <>
-                <div className="overflow-x-auto">
+                <div className="overflow-hidden">
                   <table className="w-full text-sm">
                     <thead className="bg-secondary/50">
                       <tr>
@@ -2235,7 +2235,7 @@ export default function AdminPage() {
                   <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs text-muted-foreground">Solde actuel</div><div className="text-lg font-bold">{Number(profileData.user.balance || 0).toFixed(2)} €</div></div>
                 </div>
                 {profileData.user.affiliate && <div className="rounded-xl border border-orange-200 bg-orange-50 p-3 text-sm"><strong>Client attribué à :</strong> {profileData.user.affiliate.name} · {profileData.user.affiliate.affiliateCode} · {profileData.user.affiliate.country || "Pays non renseigné"}</div>}
-                <section><h4 className="font-semibold mb-2">Dernières commandes et numéros achetés</h4><div className="overflow-x-auto border rounded-xl"><table className="w-full text-xs"><thead className="bg-slate-50"><tr><th className="p-2 text-left">Date</th><th className="p-2 text-left">Pays</th><th className="p-2 text-left">Service</th><th className="p-2 text-left">Numéro</th><th className="p-2 text-left">Code SMS</th><th className="p-2 text-left">Statut</th><th className="p-2 text-right">Prix</th></tr></thead><tbody>{(profileData.orders || []).map((o: any) => { const c = resolveCountry(o.phoneNumber, o.countryCode); return <tr key={o.id} className="border-t"><td className="p-2 whitespace-nowrap">{new Date(o.createdAt).toLocaleString("fr-FR")}</td><td className="p-2">{c.flag} {c.name}</td><td className="p-2">{o.serviceName || o.serviceCode}</td><td className="p-2 font-mono">{o.phoneNumber}</td><td className="p-2 font-mono font-semibold">{o.smsCode || "—"}</td><td className="p-2">{o.status}</td><td className="p-2 text-right">{Number(o.price || 0).toFixed(2)} €</td></tr>; })}{!profileData.orders?.length && <tr><td colSpan={7} className="p-3 text-center text-muted-foreground">Aucune commande trouvée.</td></tr>}</tbody></table></div></section>
+                <section><h4 className="font-semibold mb-2">Dernières commandes et numéros achetés</h4><div className="overflow-hidden border rounded-xl"><table className="w-full text-xs"><thead className="bg-slate-50"><tr><th className="p-2 text-left">Date</th><th className="p-2 text-left">Pays</th><th className="p-2 text-left">Service</th><th className="p-2 text-left">Numéro</th><th className="p-2 text-left">Code SMS</th><th className="p-2 text-left">Statut</th><th className="p-2 text-right">Prix</th></tr></thead><tbody>{(profileData.orders || []).map((o: any) => { const c = resolveCountry(o.phoneNumber, o.countryCode); return <tr key={o.id} className="border-t"><td className="p-2 whitespace-nowrap">{new Date(o.createdAt).toLocaleString("fr-FR")}</td><td className="p-2">{c.flag} {c.name}</td><td className="p-2">{o.serviceName || o.serviceCode}</td><td className="p-2 font-mono">{o.phoneNumber}</td><td className="p-2 font-mono font-semibold">{o.smsCode || "—"}</td><td className="p-2">{o.status}</td><td className="p-2 text-right">{Number(o.price || 0).toFixed(2)} €</td></tr>; })}{!profileData.orders?.length && <tr><td colSpan={7} className="p-3 text-center text-muted-foreground">Aucune commande trouvée.</td></tr>}</tbody></table></div></section>
                 <section>
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                     <h4 className="font-semibold">Historique des notifications et e-mails</h4>

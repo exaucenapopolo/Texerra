@@ -190,7 +190,7 @@ export default function CommercialDashboard() {
         </div>
 
         <div className="flex flex-col sm:flex-row gap-2">
-          <div className="flex-1 bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-sm text-gray-700 font-mono overflow-x-auto whitespace-nowrap">
+          <div className="min-w-0 flex-1 break-all whitespace-normal bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-sm text-gray-700 font-mono">
             {affiliateLink}
           </div>
           <div className="flex gap-2">

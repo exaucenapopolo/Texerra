@@ -100,7 +100,7 @@ export default function AffiliateAdmin() {
         </div>
 
         {/* ─── TABS ─── */}
-        <div className="flex gap-1 border-b border-gray-200 mb-6 overflow-x-auto">
+        <div className="flex flex-wrap justify-center gap-1 border-b border-gray-200 mb-6">
           <TabButton
             active={tab === "overview"}
             onClick={() => setTab("overview")}
@@ -552,7 +552,7 @@ function LeaderboardTab({ period }: { period: Period }) {
           </div>
         )}
         {!loading && sorted.length > 0 && (
-          <div className="overflow-x-auto">
+          <div className="overflow-hidden">
             <table className="w-full text-sm">
               <thead className="bg-gray-50 border-b border-gray-200">
                 <tr>
@@ -1212,7 +1212,7 @@ function CommercialRow({
               </div>
               <div>
                 <div className="font-semibold text-sm mb-2">Clients attribués à ce commercial ({clientsTotal})</div>
-                {clients.length ? <div className="overflow-x-auto border rounded-xl"><table className="w-full text-xs"><thead className="bg-gray-50"><tr><th className="p-2 text-left">Client</th><th className="p-2 text-left">Email</th><th className="p-2 text-left">Téléphone</th><th className="p-2 text-left">Pays</th><th className="p-2 text-right">Commandes réussies</th><th className="p-2 text-left">Attribution</th><th className="p-2 text-center">Contact</th></tr></thead><tbody>{clients.map((client) => <tr key={client.id} className="border-t"><td className="p-2">{client.name}</td><td className="p-2">{client.email || "—"}</td><td className="p-2">{client.phone || "—"}</td><td className="p-2">{client.countryFlag || ""} {client.countryName || client.countryIso || "—"}</td><td className="p-2 text-right">{client.successfulOrders}</td><td className="p-2">{client.attributedAt ? new Date(client.attributedAt).toLocaleDateString("fr-FR") : "—"}</td><td className="p-2 text-center">{client.email ? <button onClick={() => openContact("client", client.id, client.name, client.email, { country: client.countryName || client.countryIso || "", successfulOrders: client.successfulOrders, attributedAt: client.attributedAt })} className="px-2 py-1 rounded border border-orange-200 text-orange-700 hover:bg-orange-50">E-mail</button> : "—"}</td></tr>)}</tbody></table></div> : <p className="text-xs text-gray-400">Aucun client attribué.</p>}
+                {clients.length ? <div className="overflow-hidden border rounded-xl"><table className="w-full text-xs"><thead className="bg-gray-50"><tr><th className="p-2 text-left">Client</th><th className="p-2 text-left">Email</th><th className="p-2 text-left">Téléphone</th><th className="p-2 text-left">Pays</th><th className="p-2 text-right">Commandes réussies</th><th className="p-2 text-left">Attribution</th><th className="p-2 text-center">Contact</th></tr></thead><tbody>{clients.map((client) => <tr key={client.id} className="border-t"><td className="p-2">{client.name}</td><td className="p-2">{client.email || "—"}</td><td className="p-2">{client.phone || "—"}</td><td className="p-2">{client.countryFlag || ""} {client.countryName || client.countryIso || "—"}</td><td className="p-2 text-right">{client.successfulOrders}</td><td className="p-2">{client.attributedAt ? new Date(client.attributedAt).toLocaleDateString("fr-FR") : "—"}</td><td className="p-2 text-center">{client.email ? <button onClick={() => openContact("client", client.id, client.name, client.email, { country: client.countryName || client.countryIso || "", successfulOrders: client.successfulOrders, attributedAt: client.attributedAt })} className="px-2 py-1 rounded border border-orange-200 text-orange-700 hover:bg-orange-50">E-mail</button> : "—"}</td></tr>)}</tbody></table></div> : <p className="text-xs text-gray-400">Aucun client attribué.</p>}
                 {clients.length < clientsTotal && <button onClick={loadMoreClients} disabled={detailsLoading} className="mt-2 px-3 py-1.5 rounded-lg border text-xs hover:bg-gray-50 disabled:opacity-50">{detailsLoading ? "Chargement…" : `Afficher les clients suivants (${clients.length}/${clientsTotal})`}</button>}
               </div>
             </>

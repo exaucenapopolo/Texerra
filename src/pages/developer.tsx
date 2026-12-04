@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "wouter";
 import {
-  AlertCircle, BookOpen, Check, Code2, Copy, ExternalLink,
+  Activity, AlertCircle, BookOpen, Check, Code2, Copy, ExternalLink,
   KeyRound, Lightbulb, ShieldCheck, Terminal,
 } from "lucide-react";
 import { useMeta } from "../lib/use-meta";
@@ -195,6 +195,15 @@ export default function DeveloperPage() {
           </div>
         </header>
 
+        <Link href="/status" className="flex w-full min-w-0 items-center gap-3 rounded-2xl border border-[#e6ded2] bg-white p-4 shadow-sm transition-colors hover:border-[#d9c0ae] hover:bg-[#fffaf6]">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#f7e9df] text-[#b95634]"><Activity className="h-5 w-5" /></span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-extrabold text-[#29231f]">État des services Texerra</span>
+            <span className="mt-0.5 block text-xs leading-5 text-[#756d63]">Consulter la disponibilité de l’API, du catalogue et des stocks.</span>
+          </span>
+          <ExternalLink className="h-4 w-4 shrink-0 text-[#a94f2d]" />
+        </Link>
+
         <section className="rounded-3xl border border-[#e6ded2] bg-white p-5 shadow-sm sm:p-7">
           <div className="flex items-center gap-2">
             <Lightbulb className="h-5 w-5 text-[#b95634]" />
@@ -234,7 +243,7 @@ export default function DeveloperPage() {
           <div className="mt-4 grid gap-4 md:grid-cols-2">
             <div className="rounded-2xl border border-[#eee5db] p-4">
               <h3 className="text-sm font-bold text-[#29231f]">En-tête recommandé</h3>
-              <pre className="mt-2 overflow-x-auto rounded-xl bg-[#f7f4ed] p-3 text-xs leading-5 text-[#51483e]"><code>{'Authorization: Bearer VOTRE_CLE_API'}</code></pre>
+              <pre className="mt-2 whitespace-pre-wrap break-all rounded-xl bg-[#f7f4ed] p-3 text-xs leading-5 text-[#51483e]"><code>{'Authorization: Bearer VOTRE_CLE_API'}</code></pre>
               <p className="mt-2 text-xs leading-5 text-[#756d63]">Vous pouvez aussi utiliser l’en-tête <code>X-Texerra-Key</code>. Pour les requêtes avec un corps JSON, ajoutez <code>Content-Type: application/json</code>.</p>
             </div>
             <div className="rounded-2xl border border-[#eee5db] p-4">
