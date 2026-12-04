@@ -14,6 +14,7 @@ import {
 } from "../lib/grizzlysms.js";
 import { getEnabledServices } from "../lib/serviceRegistry.js";
 import { atomicRefundOrder } from "./orders.js";
+import { getOrderCancellationRemainingMs } from "../lib/order-cancellation.js";
 import { createCommissionForOrder } from "../lib/affiliate-commission.js";
 
 const API_KEY_PREFIX = "tx_live_";
@@ -424,7 +425,7 @@ async function refreshApiOrder(orderId: string, userId: string): Promise<Record<
   } else if (providerStatus.status === "cancelled") {
     const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
     if (refund > 0) {
-      await atomicRefundOrder(orderId, userId, refund, isExpired ? "expired" : "cancelled");
+      await atomicRefundOrder(orderId, userId, isExpired ? "expired" : "cancelled", true);
     }
   } else if (isExpired) {
     // On ne recrédite qu'après confirmation de l'annulation chez le fournisseur.
@@ -433,7 +434,7 @@ async function refreshApiOrder(orderId: string, userId: string): Promise<Record<
     try {
       await cancelOrder(externalOrderId);
       const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
-      if (refund > 0) await atomicRefundOrder(orderId, userId, refund, "expired");
+      if (refund > 0) await atomicRefundOrder(orderId, userId, "expired", true);
     } catch (error) {
       console.error("[developer-api] expired number cancellation not confirmed; refund withheld:", error);
     }
@@ -829,6 +830,22 @@ apiV1Router.post("/orders/:id/cancel", async (req, res) => {
       return;
     }
 
+    // Même règle serveur sur l'API développeur : aucun contournement du délai.
+    const cancellationRemainingMs = getOrderCancellationRemainingMs(order.createdAt);
+    if (cancellationRemainingMs === null) {
+      apiError(res, 409, "order_creation_date_invalid", "La date de création ne permet pas de vérifier le délai d'annulation.");
+      return;
+    }
+    if (cancellationRemainingMs > 0) {
+      apiError(res, 409, "cancellation_too_early", "L'annulation sera disponible 5 minutes après la création de la commande.");
+      return;
+    }
+    const refundAmount = Number.parseFloat(String(order.price ?? order.priceNum ?? ""));
+    if (!Number.isFinite(refundAmount) || refundAmount <= 0) {
+      apiError(res, 409, "refund_amount_invalid", "Le montant réellement payé n'est pas vérifiable ; aucun remboursement n'a été effectué.");
+      return;
+    }
+
     const externalOrderId = Number(order.externalOrderId);
     if (!Number.isSafeInteger(externalOrderId) || externalOrderId <= 0) {
       apiError(res, 409, "provider_order_reference_missing", "La référence fournisseur est absente. Aucun remboursement automatique n'a été effectué ; contactez le support.");
@@ -856,7 +873,7 @@ apiV1Router.post("/orders/:id/cancel", async (req, res) => {
 
     const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
     if (refund > 0) {
-      const refunded = await atomicRefundOrder(orderId, userId, refund, "cancelled");
+      const refunded = await atomicRefundOrder(orderId, userId, "cancelled", true);
       if (!refunded) {
         const latest = await orderRef.get();
         res.json({ ok: true, data: publicOrder(orderId, latest.data() ?? order), alreadyProcessed: true });
