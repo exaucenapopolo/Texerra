@@ -39,7 +39,7 @@ export default function StatusPage() {
   const OverallIcon = meta.icon;
 
   return (
-    <main className="min-h-[70vh] w-full min-w-0 bg-[#f7f5ef] px-3.5 py-7 sm:px-5 sm:py-10">
+    <div className="min-h-[70vh] w-full min-w-0 bg-[#f7f5ef] px-3.5 py-7 sm:px-5 sm:py-10">
       <div className="mx-auto w-full min-w-0 max-w-3xl">
         <header className="mb-6 text-center sm:mb-7">
           <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#b95634] sm:text-xs sm:tracking-[0.2em]">Transparence & disponibilité</p>
@@ -106,6 +106,6 @@ export default function StatusPage() {
 
         <p className="mt-5 break-words text-center text-[11px] leading-5 text-[#81796f]">Cette page présente une vérification à l’instant où elle est effectuée. Elle ne constitue pas un historique de disponibilité ni une garantie de stock pour une commande future.</p>
       </div>
-    </main>
+    </div>
   );
 }

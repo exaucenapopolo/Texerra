@@ -167,7 +167,7 @@ function NativeAppShell({
             )}
             <div className="flex min-w-0 items-center gap-2.5 lg:hidden">
               <div className="flex min-w-0 flex-col items-start gap-0.5">
-                <img src={basePath + "/logo-full.png"} alt="Texerra SMS" className="h-8 w-auto max-w-[128px] shrink-0 object-contain object-left" />
+                <img src={basePath + "/logo-full.png"} alt="Texerra SMS" className="h-8 w-auto max-w-[96px] min-[420px]:max-w-[128px] shrink-0 object-contain object-left" />
                 <p className="truncate text-[10px] font-medium text-[#81776d]">{pageTitle}</p>
               </div>
             </div>
@@ -181,10 +181,10 @@ function NativeAppShell({
               <button type="button" onClick={() => window.location.reload()} aria-label="Actualiser cette page" title="Actualiser cette page" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#e5ded3] bg-[#fbf9f4] text-[#74695e] transition-colors hover:border-[#d9c7b7] hover:bg-[#f4ece3] hover:text-[#a94f2d]">
                 <RefreshCw className="h-4 w-4" />
               </button>
-              <Link href="/wallet" className="flex items-center gap-2 rounded-xl border border-[#eee4dc] bg-[#fffaf6] px-3 py-2 transition-colors hover:border-[#e7c4ae] hover:bg-[#fff3eb]">
+              <Link href="/wallet" className="flex shrink-0 items-center gap-1.5 rounded-xl border border-[#eee4dc] bg-[#fffaf6] px-2 py-2 transition-colors hover:border-[#e7c4ae] hover:bg-[#fff3eb] sm:gap-2 sm:px-3">
                 <Wallet className="h-4 w-4 text-[#bd5b35]" />
                 <span className="hidden text-[10px] font-semibold text-[#8c7c70] sm:inline">Solde</span>
-                <strong className="text-xs font-extrabold tabular-nums text-[#302721]">{balanceLabel}</strong>
+                <strong className="hidden min-[390px]:inline text-xs font-extrabold tabular-nums text-[#302721]">{balanceLabel}</strong>
                 <Plus className="hidden h-3.5 w-3.5 text-[#bd5b35] sm:block" />
               </Link>
 
