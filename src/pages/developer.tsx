@@ -278,7 +278,7 @@ export default function DeveloperPage() {
               <span className="text-xs font-semibold text-[#d7cfc5]">{languageLabels[language]}</span>
               <span className="text-[10px] text-[#a69b8f]">GET /services?country=CM</span>
             </div>
-            <pre className="overflow-x-auto p-4 text-xs leading-6 text-[#f4eee6]"><code>{codeExamples[language]}</code></pre>
+            <pre className="whitespace-pre-wrap break-all p-4 text-xs leading-6 text-[#f4eee6]"><code>{codeExamples[language]}</code></pre>
           </div>
           <p className="mt-3 text-xs leading-5 text-[#756d63]">Configurez d’abord la variable d’environnement <code>TEXERRA_API_KEY</code> avec la clé générée dans votre profil. Cet exemple ne commande aucun numéro et ne débite pas votre portefeuille.</p>
           {copyError && <p className="mt-3 flex items-start gap-2 text-xs text-red-700"><AlertCircle className="h-4 w-4 shrink-0" />{copyError}</p>}
@@ -324,11 +324,11 @@ export default function DeveloperPage() {
           </div>
           <div className="mt-4">
             <p className="mb-2 text-xs font-bold text-[#51483e]">Corps JSON à envoyer</p>
-            <pre className="overflow-x-auto rounded-2xl bg-[#292722] p-4 text-xs leading-6 text-[#f4eee6]"><code>{'{\n  "country": "CM",\n  "service": "whatsapp"\n}'}</code></pre>
+            <pre className="whitespace-pre-wrap break-all rounded-2xl bg-[#292722] p-4 text-xs leading-6 text-[#f4eee6]"><code>{'{\n  "country": "CM",\n  "service": "whatsapp"\n}'}</code></pre>
           </div>
           <div className="mt-4">
             <p className="mb-2 text-xs font-bold text-[#51483e]">Exemple de réponse après une commande acceptée</p>
-            <pre className="overflow-x-auto rounded-2xl bg-[#292722] p-4 text-xs leading-6 text-[#f4eee6]"><code>{'{\n  "ok": true,\n  "data": {\n    "id": "IDENTIFIANT_COMMANDE",\n    "service": "whatsapp",\n    "serviceName": "WhatsApp",\n    "country": { "code": "CM", "name": "Cameroun" },\n    "phoneNumber": "+237XXXXXXXXX",\n    "smsCode": null,\n    "status": "active",\n    "price": 0.19,\n    "currency": "EUR",\n    "expiresAt": "DATE_D_EXPIRATION"\n  }\n}'}</code></pre>
+            <pre className="whitespace-pre-wrap break-all rounded-2xl bg-[#292722] p-4 text-xs leading-6 text-[#f4eee6]"><code>{'{\n  "ok": true,\n  "data": {\n    "id": "IDENTIFIANT_COMMANDE",\n    "service": "whatsapp",\n    "serviceName": "WhatsApp",\n    "country": { "code": "CM", "name": "Cameroun" },\n    "phoneNumber": "+237XXXXXXXXX",\n    "smsCode": null,\n    "status": "active",\n    "price": 0.19,\n    "currency": "EUR",\n    "expiresAt": "DATE_D_EXPIRATION"\n  }\n}'}</code></pre>
             <p className="mt-2 text-xs leading-5 text-[#756d63]">Les valeurs de cet exemple sont illustratives : le numéro, le prix, l’identifiant et la date dépendent de la commande réellement créée. Le code SMS reste à <code>null</code> jusqu’à sa réception.</p>
           </div>
           <div className="mt-4 space-y-2 text-xs leading-5 text-[#756d63]">
@@ -391,7 +391,7 @@ export default function DeveloperPage() {
         <section className="rounded-3xl border border-[#e6ded2] bg-white p-5 shadow-sm sm:p-7">
           <h2 className="text-lg font-extrabold text-[#29231f]">Comprendre les réponses et les erreurs</h2>
           <p className="mt-2 text-sm leading-6 text-[#756d63]">Une réponse réussie contient généralement <code>ok: true</code> et les informations dans <code>data</code>. Une erreur contient <code>ok: false</code> et un objet <code>error</code> avec un code et un message.</p>
-          <div className="mt-4 overflow-x-auto">
+          <div className="mt-4 whitespace-pre-wrap break-all">
             <table className="w-full min-w-[520px] border-collapse text-left text-xs">
               <thead><tr className="border-b border-[#e9e2d8] text-[#81796f]"><th className="py-3 pr-3 font-bold">Code HTTP</th><th className="py-3 pr-3 font-bold">Signification</th><th className="py-3 font-bold">Que faire ?</th></tr></thead>
               <tbody className="text-[#625b52]">
