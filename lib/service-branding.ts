@@ -45,7 +45,7 @@ const ASSETS: Record<string, BrandAsset> = {
   deezer:{domain:"deezer.com",color:"FEAA2D"}, steam:{domain:"steampowered.com",color:"171A21"},
   skype:{domain:"skype.com",color:"00AFF0"}, messenger:{domain:"messenger.com",color:"0866FF"},
   disneyplus:{domain:"disneyplus.com",color:"113CCF"}, soundcloud:{domain:"soundcloud.com",color:"FF5500"},
-  yahoo:{domain:"yahoo.com",color:"6001D2"}, hotmail:{domain:"outlook.live.com",color:"0078D4",simpleIcon:false},
+  hotmail:{domain:"outlook.live.com",color:"0078D4",simpleIcon:false},
 };
 
 const CODE_TO_BRAND: Record<string,string> = {
