@@ -333,8 +333,6 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
       }
     } catch (error) {
       console.error("[notifications] Daily push failed:", userDoc.id, error);
-    }    } catch (error) {
-      console.error("[notifications] Daily push failed:", userDoc.id, error);
     }
   };
 
