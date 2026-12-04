@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { getCachedPrices, minSellingPrice, computeSellingPrice } from "../lib/priceCache.js";
 import { GRIZZLY_COUNTRIES } from "../lib/grizzlysms.js";
+import { getServiceCountryPerformance, publicPerformance } from "../lib/order-performance.js";
 
 const ISO_DIAL_CODES: Record<string, string> = {
   AD: "+376", AE: "+971", AF: "+93",  AG: "+1",   AI: "+1",   AL: "+355",
@@ -75,6 +76,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     // ── Service-filtered mode ─────────────────────────────────────────────────
     if (serviceCode) {
+      let history = new Map<string, { attempts: number; successes: number; failures: number }>();
+      try { history = await getServiceCountryPerformance(serviceCode); }
+      catch (error) { console.warn("[countries] order success history unavailable:", error); }
       const mapped = Object.entries(GRIZZLY_COUNTRIES).map(([idStr, { iso, fr }]) => {
         const id = Number(idStr);
         const entry = prices[String(id)]?.[serviceCode];
@@ -91,15 +95,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           priceFrom: servicePrice,
           stock: hasStock ? entry!.count : null,
           servicePrice,
+          ...publicPerformance(history.get(String(id))),
+          recommended: false,
           _african: AFRICAN_ISO.has(iso),
         };
       });
 
-      const sorted = [
-        ...mapped.filter((c) => c._african && c.available),
-        ...mapped.filter((c) => !c._african && c.available),
-        ...mapped.filter((c) => !c.available),
-      ].map(({ _african: _, ...rest }) => rest);
+      const reliable = mapped.filter((country) => country.available && country.reliable && country.successRate !== null)
+        .sort((a, b) => Number(b.successRate) - Number(a.successRate) || Number(a.servicePrice ?? Infinity) - Number(b.servicePrice ?? Infinity));
+      if (reliable.length && Number(reliable[0].successRate) >= 60) reliable[0].recommended = true;
+      const sorted = [...mapped].sort((a, b) => {
+        if (a.recommended !== b.recommended) return a.recommended ? -1 : 1;
+        if (a.available !== b.available) return a.available ? -1 : 1;
+        if (a.reliable && b.reliable && a.successRate !== b.successRate) return Number(b.successRate) - Number(a.successRate);
+        if (a._african !== b._african) return a._african ? -1 : 1;
+        return a.name.localeCompare(b.name, "fr");
+      }).map(({ _african: _, ...rest }) => rest);
 
       return res.status(200).json(sorted);
     }

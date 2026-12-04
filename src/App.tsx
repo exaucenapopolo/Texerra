@@ -16,9 +16,14 @@ import Wallet from "./pages/wallet";
 import FaqPage from "./pages/faq";
 import NotFound from "./pages/not-found";
 import DeveloperPage from "./pages/developer";
+import StatusPage from "./pages/status.js";
+import SupportPage from "./pages/support.js";
+import ReviewsPage from "./pages/reviews.js";
 // ➕ NOUVEAU : page admin
 import AdminPage from "./pages/admin";
 import AdminNotificationsPage from "./pages/admin/Notifications";
+import AdminSupportTicketsPage from "./pages/admin/SupportTickets.js";
+import AdminReviewsPage from "./pages/admin/Reviews.js";
 // ➕ NOUVEAU : pages légales
 import MentionsLegales from "./pages/mentions-legales";
 import ConditionsUtilisation from "./pages/conditions-utilisation";
@@ -890,6 +895,15 @@ function AppRoutes() {
           <Route path="/faq">
             <Layout><FaqPage /></Layout>
           </Route>
+          <Route path="/status">
+            <Layout><StatusPage /></Layout>
+          </Route>
+          <Route path="/avis">
+            <Layout><ReviewsPage /></Layout>
+          </Route>
+          <Route path="/support">
+            <ProtectedRoute component={SupportPage} />
+          </Route>
 
           {/* ➕ NOUVEAU : pages légales */}
           <Route path="/mentions-legales">
@@ -918,9 +932,15 @@ function AppRoutes() {
             </Layout>
           </Route>
 
-          {/* Centre des notifications : route privée, déclarée avant /admin. */}
+          {/* Sous-routes administrateur déclarées avant /admin. */}
           <Route path="/admin/notifications">
             <AdminRoute component={AdminNotificationsPage} />
+          </Route>
+          <Route path="/admin/support">
+            <AdminRoute component={AdminSupportTicketsPage} />
+          </Route>
+          <Route path="/admin/reviews">
+            <AdminRoute component={AdminReviewsPage} />
           </Route>
 
           {/* ➕ NOUVEAU : route admin (hors Layout public) */}

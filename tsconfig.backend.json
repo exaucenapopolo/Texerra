@@ -15,11 +15,19 @@
     "types": ["node"]
   },
   "include": [
+    "api/index.ts",
     "handlers/orders.ts",
     "handlers/notifications.ts",
     "handlers/developer-api.ts",
     "handlers/services.ts",
-    "handlers/stats.ts"
+    "handlers/stats.ts",
+    "handlers/admin.ts",
+    "handlers/countries.ts",
+    "handlers/me.ts",
+    "handlers/support.ts",
+    "handlers/reviews.ts",
+    "handlers/status.ts",
+    "lib/order-performance.ts"
   ],
   "exclude": ["node_modules", "dist"]
 }

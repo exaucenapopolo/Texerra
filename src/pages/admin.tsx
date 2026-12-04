@@ -1278,9 +1278,11 @@ export default function AdminPage() {
             <h1 className="text-2xl md:text-3xl font-bold">
               Tableau de bord administrateur
             </h1>
-            <a href="/admin/notifications" className="mt-2 inline-flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-1.5 text-sm font-semibold text-primary hover:bg-primary/10">
-              <Bell className="h-4 w-4" /> Centre des notifications
-            </a>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <a href="/admin/notifications" className="inline-flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-1.5 text-sm font-semibold text-primary hover:bg-primary/10"><Bell className="h-4 w-4" /> Notifications</a>
+              <a href="/admin/support" className="inline-flex items-center gap-2 rounded-lg border border-[#c6d9e0] bg-[#edf4f6] px-3 py-1.5 text-sm font-semibold text-[#315b6b] hover:bg-[#e4eef2]">Assistance clients</a>
+              <a href="/admin/reviews" className="inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-sm font-semibold text-amber-800 hover:bg-amber-100">Avis à modérer</a>
+            </div>
             <p className="text-sm text-muted-foreground mt-1">
               Période : <span className="font-medium text-foreground">{start}</span> →{" "}
               <span className="font-medium text-foreground">{end}</span>
@@ -1502,12 +1504,12 @@ export default function AdminPage() {
           )}
         </div>
 
-        {/* Analyse des services : seules les commandes réussies sont comptées. */}
+        {/* Insights : réussite mesurée sur les commandes terminées, par service et pays. */}
         <section className="bg-white rounded-2xl border p-5 shadow-sm space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold">Services les plus commandés</h2>
-              <p className="text-sm text-muted-foreground mt-1">Classement calculé uniquement à partir des commandes réussies sur la période sélectionnée.</p>
+              <h2 className="text-lg font-semibold">Texerra Insights · performance des services et des pays</h2>
+              <p className="text-sm text-muted-foreground mt-1">Les taux utilisent les commandes terminées : réussies, annulées ou expirées. Un pourcentage n’est affiché qu’à partir de 10 tentatives afin d’éviter les conclusions sur un échantillon trop faible.</p>
             </div>
             <button onClick={() => servicePerformanceQuery.refetch()} disabled={servicePerformanceQuery.isFetching} className="px-3 py-1.5 border rounded-lg text-xs font-medium disabled:opacity-50">
               {servicePerformanceQuery.isFetching ? "Actualisation…" : "Actualiser"}
@@ -1517,32 +1519,45 @@ export default function AdminPage() {
           {servicePerformanceQuery.isLoading ? <p className="text-sm text-muted-foreground">Calcul des services les plus utilisés…</p> : null}
           {servicePerformanceQuery.data && (
             <>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                 <MiniStat label="Commandes réussies" value={servicePerformanceQuery.data.totals.successfulOrders} highlight />
-                <MiniStat label="Services utilisés" value={servicePerformanceQuery.data.totals.services} />
+                <MiniStat label="Tentatives échouées" value={servicePerformanceQuery.data.totals.failedOrders} />
+                <MiniStat label="Taux de réussite global" value={servicePerformanceQuery.data.totals.overallSuccessRate == null ? "Échantillon insuffisant" : servicePerformanceQuery.data.totals.overallSuccessRate.toFixed(1) + " %"} highlight />
                 <MiniStat label="Chiffre d'affaires" value={`${Number(servicePerformanceQuery.data.totals.revenue || 0).toFixed(2)} €`} />
                 <MiniStat label="Marge générée" value={`${Number(servicePerformanceQuery.data.totals.margin || 0).toFixed(2)} €`} highlight />
               </div>
               <div className="overflow-x-auto border rounded-xl">
                 <table className="w-full text-sm">
-                  <thead className="bg-slate-50"><tr><th className="p-3 text-left">Rang</th><th className="p-3 text-left">Service</th><th className="p-3 text-right">Commandes réussies</th><th className="p-3 text-right">Utilisateurs</th><th className="p-3 text-right">Chiffre d'affaires</th><th className="p-3 text-right">Marge générée</th><th className="p-3 text-right">Part</th></tr></thead>
+                  <thead className="bg-slate-50"><tr><th className="p-3 text-left">Rang</th><th className="p-3 text-left">Service</th><th className="p-3 text-right">Réussites</th><th className="p-3 text-right">Échecs</th><th className="p-3 text-right">Taux de réussite</th><th className="p-3 text-right">Utilisateurs</th><th className="p-3 text-right">Chiffre d'affaires</th><th className="p-3 text-right">Marge</th><th className="p-3 text-right">Part</th></tr></thead>
                   <tbody>
                     {(servicePerformanceQuery.data.services || []).map((service: any, index: number) => (
                       <tr key={service.serviceCode} className="border-t hover:bg-slate-50/70">
                         <td className="p-3 text-muted-foreground">{index + 1}</td>
                         <td className="p-3"><div className="font-semibold">{service.serviceName}</div><div className="text-xs text-muted-foreground">{String(service.serviceCode).toUpperCase()}</div></td>
                         <td className="p-3 text-right font-semibold">{Number(service.successfulOrders).toLocaleString("fr-FR")}</td>
+                        <td className="p-3 text-right">{Number(service.failedOrders).toLocaleString("fr-FR")}</td>
+                        <td className="p-3 text-right">{service.reliable ? <span className="font-bold text-emerald-700">{Number(service.successRate).toFixed(1)} % <span className="block text-[10px] font-normal text-gray-400">n={service.sampleSize}</span></span> : <span className="text-xs text-gray-400">Insuffisant · n={service.sampleSize}</span>}</td>
                         <td className="p-3 text-right">{Number(service.uniqueUsers).toLocaleString("fr-FR")}</td>
                         <td className="p-3 text-right">{Number(service.revenue || 0).toFixed(2)} €</td>
                         <td className="p-3 text-right font-semibold text-emerald-700">{Number(service.margin || 0).toFixed(2)} €</td>
                         <td className="p-3 text-right">{Number(service.sharePercent || 0).toFixed(1)} %</td>
                       </tr>
                     ))}
-                    {!servicePerformanceQuery.data.services?.length && <tr><td colSpan={7} className="p-5 text-center text-muted-foreground">Aucune commande réussie sur cette période.</td></tr>}
+                    {!servicePerformanceQuery.data.services?.length && <tr><td colSpan={9} className="p-5 text-center text-muted-foreground">Aucune commande terminée sur cette période.</td></tr>}
                   </tbody>
                 </table>
               </div>
-              {servicePerformanceQuery.data.truncated && <p className="text-xs text-amber-700">Attention : le calcul a atteint la limite de {Number(servicePerformanceQuery.data.scanned).toLocaleString("fr-FR")} commandes. Réduisez la période pour obtenir un classement exhaustif.</p>}
+              <div className="grid gap-4 xl:grid-cols-2">
+                <div className="overflow-x-auto rounded-xl border">
+                  <div className="border-b bg-slate-50 px-3 py-2.5 text-sm font-bold">Performance par pays</div>
+                  <table className="w-full text-xs"><thead className="bg-slate-50"><tr><th className="p-2 text-left">Pays</th><th className="p-2 text-right">Tentatives</th><th className="p-2 text-right">Réussites</th><th className="p-2 text-right">Taux</th></tr></thead><tbody>{(servicePerformanceQuery.data.countries||[]).map((country:any)=><tr key={country.countryCode} className="border-t"><td className="p-2 font-semibold">{country.countryName}</td><td className="p-2 text-right">{country.attempts}</td><td className="p-2 text-right">{country.successfulOrders}</td><td className="p-2 text-right">{country.reliable?<span className="font-bold text-emerald-700">{Number(country.successRate).toFixed(1)} %<span className="block text-[10px] font-normal text-gray-400">n={country.sampleSize}</span></span>:<span className="text-gray-400">Insuffisant · n={country.sampleSize}</span>}</td></tr>)}{!servicePerformanceQuery.data.countries?.length&&<tr><td colSpan={4} className="p-4 text-center text-gray-400">Aucune donnée exploitable.</td></tr>}</tbody></table>
+                </div>
+                <div className="overflow-x-auto rounded-xl border">
+                  <div className="border-b bg-slate-50 px-3 py-2.5 text-sm font-bold">Combinaisons service / pays</div>
+                  <table className="w-full text-xs"><thead className="bg-slate-50"><tr><th className="p-2 text-left">Service · pays</th><th className="p-2 text-right">Tentatives</th><th className="p-2 text-right">Réussites</th><th className="p-2 text-right">Taux</th></tr></thead><tbody>{(servicePerformanceQuery.data.serviceCountries||[]).slice(0,20).map((pair:any)=><tr key={pair.key} className="border-t"><td className="p-2"><span className="font-semibold">{pair.serviceName}</span><span className="block text-[10px] text-gray-500">{pair.countryName}</span></td><td className="p-2 text-right">{pair.attempts}</td><td className="p-2 text-right">{pair.successfulOrders}</td><td className="p-2 text-right">{pair.reliable?<span className="font-bold text-emerald-700">{Number(pair.successRate).toFixed(1)} %</span>:<span className="text-gray-400">n={pair.sampleSize} · insuffisant</span>}</td></tr>)}{!servicePerformanceQuery.data.serviceCountries?.length&&<tr><td colSpan={4} className="p-4 text-center text-gray-400">Aucune donnée exploitable.</td></tr>}</tbody></table>
+                </div>
+              </div>
+              {servicePerformanceQuery.data.truncated && <p className="text-xs text-amber-700">Analyse limitée à {Number(servicePerformanceQuery.data.scanned).toLocaleString("fr-FR")} commandes. Réduisez la période pour une analyse exhaustive.</p>}
             </>
           )}
         </section>

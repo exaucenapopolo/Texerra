@@ -5,6 +5,7 @@ import { FieldPath, FieldValue, Timestamp } from "firebase-admin/firestore";
 import { sendAdminContactEmail } from "../lib/mailer.js";
 import { sendUserPush } from "../lib/push-notifications.js";
 import { recordUserCommunication } from "../lib/user-communication-history.js";
+import { GRIZZLY_COUNTRIES } from "../lib/grizzlysms.js";
 
 const router = Router();
 
@@ -703,7 +704,6 @@ router.get("/service-performance", requireAdmin, async (req: Request, res: Respo
   try {
     const { startIso, endIso } = parseRange(req);
     const snap = await firestoreDb.collection("orders")
-      .where("status", "==", "completed")
       .where("createdAt", ">=", startIso)
       .where("createdAt", "<=", endIso)
       .orderBy("createdAt", "desc")
@@ -715,50 +715,134 @@ router.get("/service-performance", requireAdmin, async (req: Request, res: Respo
       ap: "Apple", am: "Amazon", ms: "Microsoft", dc: "Discord", sc: "Snapchat", nf: "Netflix", ub: "Uber", ln: "LinkedIn",
       pp: "PayPal", bn: "Binance", vi: "Viber", yt: "YouTube", wc: "WeChat", sp: "Spotify", si: "Signal", td: "TikTok",
     };
-    const grouped = new Map<string, { serviceCode: string; serviceName: string; successfulOrders: number; revenue: number; margin: number; users: Set<string> }>();
+    const terminal = new Set(["completed", "cancelled", "expired", "failed", "error"]);
+    type Group = {
+      key: string; name: string; successfulOrders: number; failedOrders: number;
+      revenue: number; margin: number; users: Set<string>; attempts: number;
+    };
+    const services = new Map<string, Group>();
+    const countries = new Map<string, Group>();
+    const pairs = new Map<string, Group>();
     let totalRevenue = 0;
     let totalMargin = 0;
+    let successfulOrders = 0;
+    let failedOrders = 0;
+    let inProgressOrders = 0;
+
+    const countryInfo = (value: unknown) => {
+      const raw = String(value ?? "").trim();
+      const numeric = Number(raw);
+      if (Number.isFinite(numeric) && GRIZZLY_COUNTRIES[numeric]) {
+        const country = GRIZZLY_COUNTRIES[numeric];
+        return { code: country.iso, name: country.fr };
+      }
+      const found = Object.values(GRIZZLY_COUNTRIES).find((country) => country.iso.toLowerCase() === raw.toLowerCase());
+      return found ? { code: found.iso, name: found.fr } : { code: raw.toUpperCase() || "—", name: raw || "Pays non renseigné" };
+    };
+    const ensure = (map: Map<string, Group>, key: string, name: string): Group => {
+      let row = map.get(key);
+      if (!row) {
+        row = { key, name, successfulOrders: 0, failedOrders: 0, revenue: 0, margin: 0, users: new Set<string>(), attempts: 0 };
+        map.set(key, row);
+      }
+      return row;
+    };
 
     for (const doc of snap.docs) {
       const order = doc.data();
-      const code = String(order.serviceCode ?? order.service ?? "unknown").trim().toLowerCase() || "unknown";
-      const revenue = num(order.priceNum) ?? num(order.price, 0) ?? 0;
-      const actualMargin = computeOrderMargin(order);
-      const margin = actualMargin !== null ? actualMargin : revenue * MARGIN_RATE;
-      let row = grouped.get(code);
-      if (!row) {
-        row = { serviceCode: code, serviceName: String(order.serviceName ?? labels[code] ?? code.toUpperCase()), successfulOrders: 0, revenue: 0, margin: 0, users: new Set<string>() };
-        grouped.set(code, row);
+      const status = String(order.status ?? "").toLowerCase();
+      if (!terminal.has(status)) {
+        if (status === "active" || status === "pending_payment" || status === "processing") inProgressOrders++;
+        continue;
       }
-      row.successfulOrders += 1;
-      row.revenue += revenue;
-      row.margin += margin;
-      if (order.userId) row.users.add(String(order.userId));
-      totalRevenue += revenue;
-      totalMargin += margin;
+
+      const code = String(order.serviceCode ?? order.service ?? "").trim().toLowerCase() || "unknown";
+      const serviceName = String(order.serviceName ?? labels[code] ?? "Service non identifié");
+      const country = countryInfo(order.countryCode);
+      const serviceRow = ensure(services, code, serviceName);
+      const countryRow = ensure(countries, country.code, country.name);
+      const pairKey = code + "|" + country.code;
+      const pairRow = ensure(pairs, pairKey, serviceName + " · " + country.name);
+      const isSuccess = status === "completed";
+      for (const row of [serviceRow, countryRow, pairRow]) {
+        row.attempts++;
+        if (isSuccess) row.successfulOrders++;
+        else row.failedOrders++;
+        if (order.userId) row.users.add(String(order.userId));
+      }
+      if (isSuccess) {
+        successfulOrders++;
+        const revenue = num(order.priceNum) ?? num(order.price, 0) ?? 0;
+        const actualMargin = computeOrderMargin(order);
+        const margin = actualMargin !== null ? actualMargin : revenue * MARGIN_RATE;
+        serviceRow.revenue += revenue;
+        serviceRow.margin += margin;
+        totalRevenue += revenue;
+        totalMargin += margin;
+      } else {
+        failedOrders++;
+      }
     }
 
-    const services = Array.from(grouped.values()).map((row) => ({
-      serviceCode: row.serviceCode,
-      serviceName: row.serviceName,
+    const toMetrics = (row: Group) => ({
+      attempts: row.attempts,
       successfulOrders: row.successfulOrders,
+      failedOrders: row.failedOrders,
+      sampleSize: row.attempts,
+      successRate: row.attempts >= 10 ? Math.round((row.successfulOrders / row.attempts) * 1000) / 10 : null,
+      reliable: row.attempts >= 10,
+    });
+    const serviceRows = Array.from(services.values()).map((row) => ({
+      serviceCode: row.key,
+      serviceName: row.name,
+      ...toMetrics(row),
       uniqueUsers: row.users.size,
       revenue: row.revenue,
       margin: row.margin,
       averageOrderValue: row.successfulOrders ? row.revenue / row.successfulOrders : 0,
-      sharePercent: snap.size ? (row.successfulOrders / snap.size) * 100 : 0,
-    })).sort((a, b) => b.successfulOrders - a.successfulOrders || b.revenue - a.revenue);
+      sharePercent: successfulOrders ? (row.successfulOrders / successfulOrders) * 100 : 0,
+    })).sort((a, b) => b.attempts - a.attempts || b.successfulOrders - a.successfulOrders);
+
+    const countryRows = Array.from(countries.values()).map((row) => ({
+      countryCode: row.key,
+      countryName: row.name,
+      ...toMetrics(row),
+    })).sort((a, b) => b.attempts - a.attempts || (Number(b.successRate ?? -1) - Number(a.successRate ?? -1)));
+
+    const pairRows = Array.from(pairs.values()).map((row) => {
+      const [serviceCode, countryCode] = row.key.split("|");
+      const service = services.get(serviceCode);
+      const country = countries.get(countryCode);
+      return {
+        key: row.key, serviceCode, serviceName: service?.name ?? "Service",
+        countryCode, countryName: country?.name ?? countryCode,
+        ...toMetrics(row),
+      };
+    }).sort((a, b) => {
+      if (a.reliable !== b.reliable) return a.reliable ? -1 : 1;
+      return Number(b.successRate ?? -1) - Number(a.successRate ?? -1) || b.attempts - a.attempts;
+    });
 
     res.json({
-      services,
+      services: serviceRows,
+      countries: countryRows,
+      serviceCountries: pairRows,
       period: { start: startIso, end: endIso },
-      totals: { successfulOrders: snap.size, revenue: totalRevenue, margin: totalMargin, services: services.length },
+      totals: {
+        successfulOrders, failedOrders, attempts: successfulOrders + failedOrders,
+        inProgressOrders, revenue: totalRevenue, margin: totalMargin, services: serviceRows.length,
+        countries: countryRows.length,
+        overallSuccessRate: successfulOrders + failedOrders >= 10
+          ? Math.round((successfulOrders / (successfulOrders + failedOrders)) * 1000) / 10 : null,
+        reliable: successfulOrders + failedOrders >= 10,
+      },
       scanned: snap.size,
       truncated: snap.size >= MAX_FETCH,
+      minimumSampleForRate: 10,
     });
   } catch (err) {
     console.error("Admin service performance error:", err);
-    res.status(500).json({ error: "Impossible de calculer les services les plus commandés.", details: err instanceof Error ? err.message : String(err) });
+    res.status(500).json({ error: "Impossible de calculer les indicateurs de réussite.", details: err instanceof Error ? err.message : String(err) });
   }
 });
 

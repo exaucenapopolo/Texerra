@@ -1090,6 +1090,9 @@ function ActiveOrderCard({ orderId, currency }: { orderId: string; currency?: st
             {cancelError}
           </p>
         )}
+        <Link href={`/support?order=${encodeURIComponent(orderId)}`} className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold text-[#80503a] hover:bg-[#faf5ef]" style={{ borderColor: BRAND.border }}>
+          Besoin d’aide sur cette commande ?
+        </Link>
       </div>
     </motion.div>
   );
@@ -1308,6 +1311,9 @@ function PastOrderCard({
                   </Link>
                 </div>
               </div>
+              <div className="flex justify-end">
+                <Link href={`/support?order=${encodeURIComponent(order.id)}`} className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-[11px] font-bold text-[#80503a] hover:bg-[#faf5ef]" style={{ borderColor: BRAND.border }}>Signaler un problème sur cette commande</Link>
+              </div>
             </div>
           </motion.div>
         )}
@@ -1411,6 +1417,67 @@ function ViewToggle({ value, onChange }: { value: ViewMode; onChange: (v: ViewMo
 /* ────────────────────────────────────────────────────────────────── */
 /* ProfileTab                                                         */
 /* ────────────────────────────────────────────────────────────────── */
+
+function ReviewComposer() {
+  const [rating, setRating] = useState(5);
+  const [comment, setComment] = useState("");
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const queryClient = useQueryClient();
+  const reviewQuery = useQuery<any>({
+    queryKey: ["/api/reviews/mine"],
+    queryFn: async () => {
+      const token = await auth.currentUser?.getIdToken();
+      const response = await fetch("/api/reviews/mine", { headers: token ? { Authorization: "Bearer " + token } : {} });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Impossible de vérifier votre éligibilité.");
+      return data;
+    },
+    enabled: !!auth.currentUser,
+  });
+  useEffect(() => {
+    if (reviewQuery.data?.review) {
+      setRating(Number(reviewQuery.data.review.rating ?? 5));
+      setComment(String(reviewQuery.data.review.comment ?? ""));
+    }
+  }, [reviewQuery.data?.review?.updatedAt]);
+  const submit = useMutation({
+    mutationFn: async () => {
+      const token = await auth.currentUser?.getIdToken();
+      const response = await fetch("/api/reviews", {
+        method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+        body: JSON.stringify({ rating, comment }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Impossible de transmettre votre avis.");
+      return data;
+    },
+    onSuccess: async (data) => {
+      setNotice(data.message || "Votre avis a été transmis pour vérification."); setError("");
+      await queryClient.invalidateQueries({ queryKey: ["/api/reviews/mine"] });
+    },
+    onError: (reason) => setError(reason instanceof Error ? reason.message : "Impossible de transmettre votre avis."),
+  });
+  const review = reviewQuery.data?.review;
+  return (
+    <section className="rounded-2xl p-5 sm:p-6 space-y-3" style={{ background: BRAND.surface, border: `1px solid ${BRAND.border}` }}>
+      <div><h3 className="text-sm font-extrabold text-gray-900">Votre avis sur Texerra</h3><p className="mt-1 text-xs text-gray-500">Les avis vérifiés sont publiés après modération. Une commande réussie est nécessaire.</p></div>
+      {reviewQuery.isLoading ? <p className="text-xs text-gray-500">Vérification de votre éligibilité…</p> : reviewQuery.data?.eligible ? (
+        <>
+          {review?.status === "pending" && <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">Votre avis a été reçu et attend sa validation par l’équipe Texerra.</p>}
+          {review?.status === "approved" && <p className="rounded-lg bg-emerald-50 p-3 text-xs text-emerald-800">Votre avis est publié. Vous pouvez le modifier ; toute modification sera vérifiée avant une nouvelle publication.</p>}
+          <div className="flex items-center gap-1" aria-label={`Note sélectionnée : ${rating} sur 5`}>
+            {Array.from({ length: 5 }, (_, index) => <button key={index} type="button" onClick={() => setRating(index + 1)} aria-label={`Noter ${index + 1} sur 5`} className={`text-2xl leading-none ${index < rating ? "text-amber-500" : "text-gray-300"}`}>★</button>)}
+          </div>
+          <textarea value={comment} onChange={(event) => setComment(event.target.value)} rows={4} maxLength={700} placeholder="Racontez votre expérience avec Texerra…" className="w-full rounded-xl border border-gray-200 bg-white px-3 py-3 text-sm outline-none focus:border-orange-400"/>
+          <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-[10px] text-gray-400">{comment.length}/700 caractères · minimum 12</span><button type="button" disabled={submit.isPending || comment.trim().length < 12} onClick={() => submit.mutate()} className="rounded-xl px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50" style={{ background: BRAND.primary }}>{submit.isPending ? "Envoi…" : review ? "Mettre à jour mon avis" : "Envoyer mon avis"}</button></div>
+          {notice && <p className="text-xs text-emerald-700">{notice}</p>}{error && <p className="text-xs text-red-700">{error}</p>}
+        </>
+      ) : <p className="rounded-lg p-3 text-xs text-gray-600" style={{ background: BRAND.borderSoft }}>Après votre première commande réussie, vous pourrez déposer un avis client vérifié.</p>}
+      {reviewQuery.isError && <p className="text-xs text-red-700">{(reviewQuery.error as Error).message}</p>}
+    </section>
+  );
+}
 
 type EditableField = "name" | "phone" | null;
 
@@ -1555,6 +1622,7 @@ function ProfileTab({ me }: { me: UserProfile }) {
         </div>
 
         <hr style={{ borderColor: BRAND.border }} />
+        <ReviewComposer />
 
         <div className="space-y-6">
           {/* Nom */}

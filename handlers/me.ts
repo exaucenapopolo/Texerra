@@ -5,6 +5,8 @@ import { firestoreDb, getAdminAuth } from "../lib/firebase-admin.js";
 import { requireAuth } from "../lib/requireAuth.js";
 import { sendWelcomeEmail, sendPartnerApplicationEmails } from "../lib/mailer.js";
 import { recordUserCommunication } from "../lib/user-communication-history.js";
+import { getServiceList } from "../lib/grizzlysms.js";
+import { getEnabledServices, resolveServiceMeta } from "../lib/serviceRegistry.js";
 
 const router = Router();
 
@@ -443,6 +445,55 @@ router.patch("/notifications/:id/read", requireAuth, async (req, res) => {
   } catch (err) {
     console.error("[me/notifications/read] error:", err);
     res.status(500).json({ error: "Impossible de mettre à jour la notification" });
+  }
+});
+
+/* Services favoris : conservés dans le profil Firestore, partagés entre appareils. */
+router.get("/favorites", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as any).userId as string;
+    const snap = await firestoreDb.collection("users").doc(userId).get();
+    const ids = Array.isArray(snap.data()?.favoriteServiceIds)
+      ? snap.data()!.favoriteServiceIds.map((value: unknown) => String(value)).filter(Boolean).slice(0, 40)
+      : [];
+    res.json({ serviceIds: ids });
+  } catch (error) {
+    console.error("[me/favorites:get]", error);
+    res.status(500).json({ error: "Impossible de récupérer vos favoris." });
+  }
+});
+
+router.put("/favorites", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as any).userId as string;
+    const incoming = req.body?.serviceIds;
+    if (!Array.isArray(incoming) || incoming.length > 40 || incoming.some((value) => typeof value !== "string" || value.length > 140)) {
+      res.status(400).json({ error: "La liste de favoris est invalide ou dépasse 40 services." });
+      return;
+    }
+    const requested = [...new Set(incoming.map((value: string) => value.trim().toLowerCase()).filter(Boolean))];
+    let catalog;
+    try {
+      const remote = await getServiceList();
+      catalog = remote.map((item) => resolveServiceMeta(item.code, item.name)).filter((item): item is NonNullable<typeof item> => Boolean(item));
+    } catch (error) {
+      console.warn("[me/favorites] catalogue distant indisponible; registre local utilisé:", error);
+      catalog = getEnabledServices();
+    }
+    const allowed = new Set(catalog.map((service) => service.serviceId));
+    const unknown = requested.filter((id) => !allowed.has(id));
+    if (unknown.length) {
+      res.status(400).json({ error: "Un ou plusieurs services ne figurent plus dans le catalogue actuel.", unknown });
+      return;
+    }
+    await firestoreDb.collection("users").doc(userId).set({
+      favoriteServiceIds: requested,
+      updatedAt: new Date().toISOString(),
+    }, { merge: true });
+    res.json({ ok: true, serviceIds: requested });
+  } catch (error) {
+    console.error("[me/favorites:put]", error);
+    res.status(500).json({ error: "Impossible d’enregistrer vos favoris." });
   }
 });
 

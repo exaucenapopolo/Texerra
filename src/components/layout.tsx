@@ -2,7 +2,7 @@ import { Link, useLocation } from "wouter";
 import { createContext, useContext, useState, type ReactNode, type Dispatch, type SetStateAction } from "react";
 import { useAuth } from "../lib/auth-context";
 import { useQuery } from "@tanstack/react-query";
-import { Wallet, LogOut, LayoutDashboard, Menu, X, Plus, ShoppingBag, HelpCircle, ArrowLeft, MessageCircle, Code2 } from "lucide-react";
+import { Wallet, LogOut, LayoutDashboard, Menu, X, Plus, ShoppingBag, HelpCircle, ArrowLeft, MessageCircle, Code2, Activity } from "lucide-react";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
@@ -34,6 +34,7 @@ const APP_NAV = [
   { href: "/wallet", label: "Portefeuille", icon: Wallet },
   { href: "/developers", label: "API", icon: Code2 },
   { href: "/faq", label: "Aide", icon: HelpCircle },
+  { href: "/status", label: "État", icon: Activity },
 ] as const;
 
 function NativeAppShell({
@@ -440,9 +441,13 @@ export default function Layout({ children }: { children: ReactNode }) {
                   </Link>
                 </li>
                 <li>
-                  <Link href="/faq" className="text-muted-foreground hover:text-foreground transition-colors">
-                    FAQ
-                  </Link>
+                  <Link href="/faq" className="text-muted-foreground hover:text-foreground transition-colors">FAQ</Link>
+                </li>
+                <li>
+                  <Link href="/avis" className="text-muted-foreground hover:text-foreground transition-colors">Avis clients vérifiés</Link>
+                </li>
+                <li>
+                  <Link href="/status" className="text-muted-foreground hover:text-foreground transition-colors">État des services</Link>
                 </li>
                 <li>
                   <Link href="/dashboard" className="text-muted-foreground hover:text-foreground transition-colors">

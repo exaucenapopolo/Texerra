@@ -22,6 +22,9 @@ import adminRouter from "../handlers/admin.js";
 //    supplémentaire n'est créée sur Vercel.
 import affiliateRouter from "../handlers/affiliate.js";
 import notificationsRouter from "../handlers/notifications.js";
+import supportRouter from "../handlers/support.js";
+import reviewsRouter from "../handlers/reviews.js";
+import statusRouter from "../handlers/status.js";
 
 const app = express();
 
@@ -81,6 +84,9 @@ app.use("/api/countries", countriesRouter);
 app.use("/api/services", servicesRouter);
 app.use("/api/orders", ordersRouter);
 app.use("/api/notifications", notificationsRouter);
+app.use("/api/support", supportRouter);
+app.use("/api/reviews", reviewsRouter);
+app.use("/api/status", statusRouter);
 app.use("/api/payments", paymentsRouter);
 app.use("/api/topups", topupsRouter);
 app.use("/api/stats", statsRouter);

@@ -5,7 +5,7 @@ import {
   Globe2, Smartphone, CheckCircle2, Copy, RefreshCw, ArrowLeft,
   Loader2, Wallet, ArrowRight, Search, AlertCircle, X, Sparkles,
   Grid3X3, MessageCircle, Film, Music, DollarSign, ShoppingBag,
-  Mail, Heart, Settings, Users,
+  Mail, Heart, Settings, Users, Star,
 } from "lucide-react";
 import { Link } from "wouter";
 import { useAppShellBackAction } from "../components/layout";
@@ -84,6 +84,7 @@ const SERVICE_CATEGORY: Record<string, CategoryId> = {
 
 interface Service {
   code: string;
+  serviceId?: string;
   name: string;
   icon?: string | null;
   iconType?: string;
@@ -104,6 +105,11 @@ interface Country {
   available?: boolean;
   stock?: number | null;
   servicePrice?: number | null;
+  sampleSize?: number;
+  successfulOrders?: number;
+  successRate?: number | null;
+  reliable?: boolean;
+  recommended?: boolean;
 }
 
 interface OrderResponse {
@@ -210,6 +216,7 @@ export default function Order() {
   const [step, setStep] = usePersistentState<number>("order:step", 1);
   const [direction, setDirection] = useState<"forward" | "back">("forward");
   const [activeCategory, setActiveCategory] = usePersistentState<CategoryId>("order:category", "all");
+  const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
   const [serviceSearch, setServiceSearch] = usePersistentState<string>("order:service-search", "");
   const [countrySearch, setCountrySearch] = usePersistentState<string>("order:country-search", "");
   const [selectedService, setSelectedService] = usePersistentState<SelectedService | null>("order:selected-service", null);
@@ -268,6 +275,38 @@ export default function Order() {
     queryFn: async () => fetchApi<UserProfile>("/api/me", await getToken()),
     enabled: isSignedIn,
   });
+
+  const { data: favoriteIds = [] } = useQuery<string[]>({
+    queryKey: ["/api/me/favorites", firebaseUser?.uid],
+    queryFn: async () => {
+      const result = await fetchApi<{ serviceIds?: string[] }>("/api/me/favorites", await getToken());
+      return Array.isArray(result.serviceIds) ? result.serviceIds : [];
+    },
+    enabled: isSignedIn,
+    staleTime: 60_000,
+  });
+
+  const favoritesMutation = useMutation({
+    mutationFn: async (serviceIds: string[]) => {
+      const token = await getToken();
+      const response = await fetch("/api/me/favorites", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+        body: JSON.stringify({ serviceIds }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || "Impossible d’enregistrer vos favoris.");
+      return Array.isArray(payload.serviceIds) ? payload.serviceIds as string[] : serviceIds;
+    },
+    onSuccess: (serviceIds) => queryClient.setQueryData(["/api/me/favorites", firebaseUser?.uid], serviceIds),
+  });
+
+  const toggleFavorite = (service: Service) => {
+    if (!isSignedIn) { window.location.assign("/sign-in"); return; }
+    const id = String(service.serviceId || service.code).trim().toLowerCase();
+    const next = favoriteIds.includes(id) ? favoriteIds.filter((item) => item !== id) : [...favoriteIds, id];
+    favoritesMutation.mutate(next.slice(0, 40));
+  };
 
   const { data: allServices, isLoading: loadingServices } = useQuery<Service[]>({
     queryKey: ["/api/services"],
@@ -371,10 +410,11 @@ export default function Order() {
     const q = serviceSearch.trim();
 
     // 1. Filtre par catégorie
-    const byCategory =
-      activeCategory === "all"
+    const byCategory = showFavoritesOnly
+      ? list.filter((service) => favoriteIds.includes(String(service.serviceId || service.code).toLowerCase()))
+      : activeCategory === "all"
         ? list
-        : list.filter((s) => getCategory(s) === activeCategory);
+        : list.filter((service) => getCategory(service) === activeCategory);
 
     // 2. Filtre par recherche
     const bySearch = q
@@ -397,7 +437,7 @@ export default function Order() {
 
       return a.name.localeCompare(b.name, "fr");
     });
-  }, [allServices, serviceSearch, activeCategory]);
+  }, [allServices, serviceSearch, activeCategory, showFavoritesOnly, favoriteIds]);
 
   // Compteur par catégorie
   const categoryCounts = useMemo(() => {
@@ -415,8 +455,12 @@ export default function Order() {
 
   const { countryGroups, alphabet } = useMemo(() => {
     const list = (countries ?? [])
-      .filter((c) => c.available)
-      .sort((a, b) => a.name.localeCompare(b.name, "fr", { sensitivity: "base" }));
+      .filter((country) => country.available)
+      .sort((a, b) => {
+        if (a.recommended !== b.recommended) return a.recommended ? -1 : 1;
+        if (a.reliable && b.reliable && a.successRate !== b.successRate) return Number(b.successRate) - Number(a.successRate);
+        return a.name.localeCompare(b.name, "fr", { sensitivity: "base" });
+      });
 
     const q = countrySearch.trim();
     const filtered = q ? list.filter((c) => matchesSearch(c.name, q)) : list;
@@ -625,6 +669,13 @@ export default function Order() {
 
               {/* Filtres de catégories */}
               <div className="flex gap-1.5 overflow-x-auto pb-2 mb-3 -mx-1 px-1 scrollbar-thin">
+                <button
+                  type="button"
+                  onClick={() => setShowFavoritesOnly((value) => !value)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all shrink-0 border ${showFavoritesOnly ? "bg-primary text-primary-foreground border-primary" : "bg-secondary text-muted-foreground border-border"}`}
+                >
+                  <Star className="w-3.5 h-3.5" /> Favoris ({favoriteIds.length})
+                </button>
                 {CATEGORIES.map((cat) => {
                   const count = categoryCounts[cat.id] ?? 0;
                   if (cat.id !== "all" && count === 0) return null;
@@ -633,7 +684,7 @@ export default function Order() {
                     <motion.button
                       key={cat.id}
                       whileTap={{ scale: 0.95 }}
-                      onClick={() => setActiveCategory(cat.id)}
+                      onClick={() => { setShowFavoritesOnly(false); setActiveCategory(cat.id); }}
                       className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all shrink-0 ${
                         isActive
                           ? "bg-primary text-primary-foreground shadow-sm"
@@ -674,7 +725,7 @@ export default function Order() {
                   animate={{ opacity: 1, scale: 1 }}
                 >
                   <Search className="w-8 h-8 mx-auto mb-3 opacity-30" />
-                  Aucun service trouvé
+                  {showFavoritesOnly ? "Aucun favori enregistré pour le moment." : "Aucun service trouvé"}
                   {serviceSearch && ` pour « ${serviceSearch} »`}
                   <br />
                   <button
@@ -691,9 +742,11 @@ export default function Order() {
                 <div className="grid grid-cols-3 min-[390px]:grid-cols-4 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-7 gap-2.5 max-h-[500px] overflow-y-auto pr-1">
                   {filteredServices.map((service, index) => {
                     const unavail = !service.available;
+                    const favoriteId = String(service.serviceId || service.code).toLowerCase();
+                    const isFavorite = favoriteIds.includes(favoriteId);
                     return (
+                      <div key={service.code} className="relative">
                       <motion.button
-                        key={service.code}
                         initial={{ opacity: 0, scale: 0.9 }}
                         animate={{ opacity: 1, scale: 1 }}
                         transition={{
@@ -729,6 +782,20 @@ export default function Order() {
                           </span>
                         )}
                       </motion.button>
+                      {firebaseUser && (
+                        <button
+                          type="button"
+                          aria-label={isFavorite ? "Retirer des favoris" : "Ajouter aux favoris"}
+                          title={isFavorite ? "Retirer des favoris" : "Ajouter aux favoris"}
+                          disabled={favoritesMutation.isPending}
+                          onClick={(event) => { event.stopPropagation(); toggleFavorite(service); }}
+                          className="absolute right-1.5 top-1.5 z-10 flex h-7 w-7 items-center justify-center rounded-full border bg-white/95 shadow-sm disabled:opacity-50"
+                          style={{ borderColor: isFavorite ? "#f3c36a" : "#e5e7eb", color: isFavorite ? "#b7791f" : "#6b7280" }}
+                        >
+                          <Star className="h-3.5 w-3.5" fill={isFavorite ? "currentColor" : "none"} />
+                        </button>
+                      )}
+                      </div>
                     );
                   })}
                 </div>
@@ -798,6 +865,17 @@ export default function Order() {
                   )}
                 </div>
 
+                {(() => {
+                  const best = countryGroups.flatMap((group) => group.items).find((country) => country.recommended);
+                  if (!best) return null;
+                  return (
+                    <div className="mb-3 flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                      <span className="text-xl">{best.flag}</span>
+                      <div className="min-w-0 flex-1"><p className="text-xs font-extrabold text-emerald-900">Suggestion Texerra · {best.name}</p><p className="mt-0.5 text-[11px] leading-relaxed text-emerald-800">D’après au moins 10 commandes terminées sur les 90 derniers jours, ce pays présente le meilleur taux historique connu pour {selectedService.name}. Le stock et l’acceptation peuvent varier au moment de votre commande.</p></div>
+                      {best.successRate != null && <span className="shrink-0 rounded-lg bg-white px-2 py-1 text-xs font-black text-emerald-800">{best.successRate.toFixed(1)} %</span>}
+                    </div>
+                  );
+                })()}
                 {loadingCountries ? (
                   <div className="space-y-2">
                     {Array.from({ length: 6 }).map((_, i) => (
@@ -857,6 +935,15 @@ export default function Order() {
                                         {country.name}
                                       </div>
                                       <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                                        {country.recommended && (
+                                          <span className="text-[9px] font-bold rounded px-1 py-0.5 bg-emerald-100 text-emerald-700">Recommandé</span>
+                                        )}
+                                        {country.successRate != null && country.reliable && (
+                                          <span className="text-[9px] font-bold rounded px-1 py-0.5 bg-sky-50 text-sky-700">{country.successRate.toFixed(1)} % de réussite · {country.sampleSize} commandes</span>
+                                        )}
+                                        {country.sampleSize != null && country.sampleSize > 0 && !country.reliable && (
+                                          <span className="text-[9px] rounded px-1 py-0.5 bg-gray-100 text-gray-500">Historique limité ({country.sampleSize})</span>
+                                        )}
                                         {country.dialCode && (
                                           <span className="text-[10px] text-primary font-mono font-bold">
                                             {country.dialCode}
