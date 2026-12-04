@@ -218,7 +218,7 @@ export async function createCommissionForOrder(
           orderId,
         }).catch((historyError) => console.warn("[commission] Email history error:", historyError));
       } else {
-        console.warn("[commission] No Firebase UID available for commission email history:", commercialId);
+        console.warn("[commission] No Firebase UID available for commission email history:", commercialUserId);
       }
     } catch (emailError) {
       console.warn("[commission] Email de félicitations non envoyé :", emailError);
