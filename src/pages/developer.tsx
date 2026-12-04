@@ -289,7 +289,8 @@ export default function DeveloperPage() {
           <div className="mt-4 space-y-3 text-sm leading-6 text-[#625b52]">
             <p><code>GET /account</code> renvoie le solde disponible du portefeuille lié à votre clé, ainsi que la devise du compte. Votre application peut vérifier ce solde avant de proposer un achat.</p>
             <p><code>GET /countries</code> renvoie les pays qui disposent actuellement d’au moins un service, avec leur code ISO, le nombre de services disponibles et le prix minimum constaté.</p>
-            <p><code>GET /services</code> renvoie le catalogue actualisé, avec les noms officiels des services et les catégories Texerra. Ajoutez <code>?country=CM</code> pour obtenir les prix des services disponibles au Cameroun.</p>
+            <p><code>GET /countries?service=whatsapp</code> renvoie la disponibilité des pays pour l’identifiant exact du service (champ <code>id</code> de <code>GET /services</code>). La réponse fournit le pourcentage <code>successRate</code>, l’indicateur <code>reliable</code> et la recommandation <code>recommended</code> quand l’historique est suffisamment documenté. Les volumes et les nombres exacts de commandes ne sont jamais transmis.</p>
+            <p><code>GET /services</code> renvoie le catalogue actualisé, avec les noms, catégories, disponibilités et les champs <code>iconUrl</code> et <code>iconFallbackUrl</code> pour afficher le logo d’un service. Ajoutez <code>?country=CM</code> pour les prix des services disponibles au Cameroun.</p>
             <p><code>GET /usage</code> indique le nombre de requêtes total et quotidien, le quota utilisé pendant la minute courante et l’heure de réinitialisation.</p>
             <p><strong className="text-[#51483e]">Réception du SMS :</strong> le délai habituel est de 2 à 7 minutes ; certains messages peuvent prendre jusqu’à environ 18 à 19 minutes. Le compte à rebours de chaque commande indique sa durée réelle de validité. L’API renvoie le code, le texte complet et l’heure de réception lorsque le SMS arrive.</p>
             <p><strong className="text-[#51483e]">Limites d’une activation :</strong> une commande attribue un numéro temporaire pour une activation. La validité et l’ouverture de l’annulation suivent les informations renvoyées pour cette activation. Le remboursement n’est confirmé qu’après validation de la libération du numéro ; une annulation trop tôt ou un SMS déjà reçu renvoie un conflit HTTP <code>409</code>.</p>
@@ -301,6 +302,7 @@ export default function DeveloperPage() {
             <p className="text-xs font-bold text-[#51483e]">Exemples d’appels</p>
             <div className="mt-2 space-y-2 font-mono text-xs text-[#51483e]">
               <p>GET /countries</p>
+              <p>GET /countries?service=whatsapp</p>
               <p>GET /services?country=CM</p>
               <p>GET /services</p>
             </div>
@@ -374,6 +376,8 @@ export default function DeveloperPage() {
             <li><strong className="text-[#29231f]">Solde :</strong> l’API utilise le portefeuille de votre compte Texerra. Elle ne recharge pas automatiquement le compte : vous devez approvisionner votre portefeuille par les moyens habituels.</li>
             <li><strong className="text-[#29231f]">Données privées :</strong> une clé ne peut consulter que le solde, les commandes et les informations du compte auquel elle appartient.</li>
             <li><strong className="text-[#29231f]">Disponibilité :</strong> les pays, les services, les stocks et les prix peuvent évoluer. Consultez le catalogue au moment où votre utilisateur souhaite commander.</li>
+            <li><strong className="text-[#29231f]">Taux de réussite :</strong> avec <code>GET /countries?service=ID_SERVICE</code>, utilisez le pourcentage uniquement lorsque <code>reliable</code> vaut <code>true</code>. La recommandation est indiquée par <code>recommended: true</code>. Aucun nombre de commandes réussies, échouées ou observées n’est communiqué à vos intégrations.</li>
+            <li><strong className="text-[#29231f]">Logos :</strong> <code>iconUrl</code> fournit une première source d’image et <code>iconFallbackUrl</code> une seconde source. Gardez une image de remplacement dans votre interface si les deux hébergeurs externes sont momentanément indisponibles.</li>
           </ul>
         </section>
 

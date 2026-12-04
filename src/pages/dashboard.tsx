@@ -18,7 +18,7 @@ import { CURRENCIES, getCurrency } from "../lib/currencies";
 import { isWebPushConfigured, requestTexerraPush, disableTexerraPush } from "../lib/push-notifications";
 import ApiKeyManager from "../components/api-key-manager";
 import DeveloperWebhookManager from "../components/developer-webhook-manager.js";
-import { svcIconUrl as officialServiceIconUrl } from "../lib/serviceIcons";
+import { svcIconUrl as officialServiceIconUrl, svcIconSources } from "../lib/serviceIcons";
 import { getOrderCancellationRemainingMs } from "../../lib/order-cancellation.js";
 
 /* ────────────────────────────────────────────────────────────────── */
@@ -922,9 +922,9 @@ function ActiveOrderCard({ orderId, currency }: { orderId: string; currency?: st
   }
 
   const meta = getStatusMeta(order.status);
-  const iconUrl = svcIconUrl(order.serviceCode, order.serviceIcon);
-  const country = resolveCountryFromPhone(order.phoneNumber, order.countryCode);
   const displayService = order.serviceName || serviceDisplayName(order.serviceCode);
+  const iconSources = svcIconSources(order.serviceIcon, displayService, order.serviceCode);
+  const country = resolveCountryFromPhone(order.phoneNumber, order.countryCode);
   const localPrice = order.price !== undefined ? formatLocalPrice(order.price, currency) : null;
 
   const copyText = (text: string, key: string) => {
@@ -978,7 +978,7 @@ function ActiveOrderCard({ orderId, currency }: { orderId: string; currency?: st
       <div className="p-5">
         <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
           <div className="flex items-center gap-3 min-w-0 flex-1">
-            <ServiceMark src={iconUrl} label={displayService} size="large" />
+            <ServiceMark sources={iconSources} label={displayService> size="large" />
             <div className="min-w-0">
               <div className="font-bold text-base text-gray-900 truncate">{displayService}</div>
               <div className="text-xs text-gray-500 flex items-center gap-1.5 mt-0.5 flex-wrap">

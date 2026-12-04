@@ -14,6 +14,8 @@ import {
   getServiceList,
 } from "../lib/grizzlysms.js";
 import { getEnabledServices, getServiceMeta, resolveServiceMeta } from "../lib/serviceRegistry.js";
+import { serviceIconUrl, serviceIconSources } from "../lib/service-branding.js";
+import { getServiceCountryPerformance, publicPerformance } from "../lib/order-performance.js";
 import { getActivationTiming } from "../lib/activation-timing.js";
 import {
   DEVELOPER_WEBHOOK_EVENTS,
@@ -70,6 +72,7 @@ async function requireApiKey(req: Request, res: Response, next: NextFunction): P
   const keyRef = firestoreDb.collection("api_keys").doc(keyHash);
   try {
     let ownerId = "";
+    let usageSnapshot: { totalRequests: number; requestsToday: number; requestsThisMinute: number; minuteResetsAt: string } | null = null;
     await firestoreDb.runTransaction(async (transaction) => {
       const snapshot = await transaction.get(keyRef);
       if (!snapshot.exists) throw new Error("invalid_api_key");
@@ -85,6 +88,12 @@ async function requireApiKey(req: Request, res: Response, next: NextFunction): P
       const nowIso = new Date().toISOString();
       const usageDate = nowIso.slice(0, 10);
       const usageDayCount = String(keyData.usageDate ?? "") === usageDate ? Number(keyData.usageDayCount ?? 0) + 1 : 1;
+      usageSnapshot = {
+        totalRequests: Number(keyData.totalRequests ?? 0) + 1,
+        requestsToday: usageDayCount,
+        requestsThisMinute: previousCount + 1,
+        minuteResetsAt: new Date((currentWindow + 1) * 60_000).toISOString(),
+      };
       transaction.update(keyRef, {
         lastUsedAt: nowIso,
         rateWindow: currentWindow,
@@ -97,6 +106,7 @@ async function requireApiKey(req: Request, res: Response, next: NextFunction): P
 
     (req as any).userId = ownerId;
     (req as any).apiKeyId = keyHash;
+    (req as any).apiUsage = usageSnapshot;
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-RateLimit-Limit", String(API_RATE_LIMIT_PER_MINUTE));
     next();
@@ -317,11 +327,11 @@ developerRouter.delete("/webhook", requireAuth, async (req, res) => {
 developerRouter.get("/webhook/deliveries", requireAuth, async (req, res) => {
   try {
     const userId = (req as any).userId as string;
-    const snapshot = await firestoreDb.collection("webhook_deliveries").where("userId", "==", userId).get();
+    const snapshot = await firestoreDb.collection("webhook_deliveries").where("userId", "==", userId).orderBy("createdAt", "desc").limit(20).get();
     const deliveries = snapshot.docs.map((doc) => {
       const data = doc.data();
       return { id: doc.id, event: String(data.event ?? ""), status: String(data.status ?? "failed"), httpStatus: data.httpStatus ?? null, createdAt: data.createdAt ?? null };
-    }).sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? ""))).slice(0, 20);
+    });
     res.json({ ok: true, data: deliveries });
   } catch (error) {
     console.error("[developer-api] webhook history failed:", error);
@@ -332,27 +342,16 @@ developerRouter.get("/webhook/deliveries", requireAuth, async (req, res) => {
 apiV1Router.use(requireApiKey);
 
 apiV1Router.get("/usage", async (req, res) => {
-  try {
-    const keyId = String((req as any).apiKeyId ?? "");
-    const snapshot = await firestoreDb.collection("api_keys").doc(keyId).get();
-    if (!snapshot.exists) { apiError(res, 401, "invalid_api_key", "Clé API invalide ou révoquée."); return; }
-    const key = snapshot.data() ?? {};
-    const now = new Date();
-    const day = now.toISOString().slice(0, 10);
-    const minute = Math.floor(Date.now() / 60_000);
-    const used = Number(key.rateWindow ?? 0) === minute ? Number(key.rateCount ?? 0) : 0;
-    res.json({ ok: true, data: {
-      totalRequests: Number(key.totalRequests ?? 0),
-      requestsToday: String(key.usageDate ?? "") === day ? Number(key.usageDayCount ?? 0) : 0,
-      rateLimitPerMinute: API_RATE_LIMIT_PER_MINUTE,
-      requestsThisMinute: used,
-      requestsRemainingThisMinute: Math.max(0, API_RATE_LIMIT_PER_MINUTE - used),
-      minuteResetsAt: new Date((minute + 1) * 60_000).toISOString(),
-    }});
-  } catch (error) {
-    console.error("[developer-api] usage read failed:", error);
-    apiError(res, 500, "usage_unavailable", "Impossible de récupérer l’utilisation de cette clé.");
+  const usage = (req as any).apiUsage as { totalRequests: number; requestsToday: number; requestsThisMinute: number; minuteResetsAt: string } | null;
+  if (!usage) {
+    apiError(res, 503, "usage_unavailable", "Les informations d’utilisation sont momentanément indisponibles.");
+    return;
   }
+  res.json({ ok: true, data: {
+    ...usage,
+    rateLimitPerMinute: API_RATE_LIMIT_PER_MINUTE,
+    requestsRemainingThisMinute: Math.max(0, API_RATE_LIMIT_PER_MINUTE - usage.requestsThisMinute),
+  }});
 });
 
 apiV1Router.get("/account", async (req, res) => {
@@ -378,11 +377,23 @@ apiV1Router.get("/account", async (req, res) => {
   }
 });
 
-apiV1Router.get("/countries", async (_req, res) => {
+apiV1Router.get("/countries", async (req, res) => {
+  const requestedService = String(req.query.service ?? "").trim().toLowerCase();
   try {
     const [prices, serviceMetadata] = await Promise.all([getCachedPrices(), getCurrentServiceMetadata()]);
+    const selectedService = requestedService
+      ? serviceMetadata.find((item) => item.serviceId.toLowerCase() === requestedService || item.providerCode.toLowerCase() === requestedService)
+      : null;
+    if (requestedService && !selectedService) {
+      apiError(res, 400, "unknown_service", "Identifiant de service inconnu. Consultez GET /services et utilisez le champ id.");
+      return;
+    }
+
+    const performance = selectedService
+      ? await getServiceCountryPerformance(selectedService.providerCode)
+      : new Map<string, { attempts: number; successes: number; failures: number }>();
     const seen = new Set<string>();
-    const countries: Array<{ code: string; name: string; available: boolean; availableServices: number; priceFrom: number | null; currency: string }> = [];
+    const countries: Array<Record<string, any>> = [];
 
     for (const country of Object.values(GRIZZLY_COUNTRIES)) {
       const code = country.iso.toUpperCase();
@@ -393,7 +404,6 @@ apiV1Router.get("/countries", async (_req, res) => {
       const countryPrices = prices[String(countryId)] ?? {};
       let availableServices = 0;
       let priceFrom: number | null = null;
-
       for (const service of serviceMetadata) {
         const entry = countryPrices[service.providerCode];
         if (!entry || entry.count <= 0) continue;
@@ -403,17 +413,45 @@ apiV1Router.get("/countries", async (_req, res) => {
         if (priceFrom === null || price < priceFrom) priceFrom = price;
       }
 
-      countries.push({
-        code,
-        name: country.fr,
-        available: availableServices > 0,
-        availableServices,
-        priceFrom,
-        currency: "EUR",
-      });
+      if (selectedService) {
+        const servicePrice = sellingPrice(prices, countryId, selectedService.providerCode);
+        countries.push({
+          code,
+          name: country.fr,
+          available: servicePrice !== null,
+          servicePrice,
+          currency: "EUR",
+          ...publicPerformance(performance.get(String(countryId))),
+          recommended: false,
+        });
+      } else {
+        countries.push({
+          code,
+          name: country.fr,
+          available: availableServices > 0,
+          availableServices,
+          priceFrom,
+          currency: "EUR",
+        });
+      }
     }
 
-    countries.sort((a, b) => a.name.localeCompare(b.name, "fr"));
+    if (selectedService) {
+      const ranked = countries
+        .filter((country) => country.available && country.reliable && typeof country.successRate === "number")
+        .sort((a, b) => Number(b.successRate) - Number(a.successRate) || Number(a.servicePrice ?? Infinity) - Number(b.servicePrice ?? Infinity));
+      if (ranked.length && Number(ranked[0].successRate) >= 60) ranked[0].recommended = true;
+      countries.sort((a, b) => {
+        if (a.recommended !== b.recommended) return a.recommended ? -1 : 1;
+        if (a.available !== b.available) return a.available ? -1 : 1;
+        if (a.reliable && b.reliable && a.successRate !== b.successRate) return Number(b.successRate) - Number(a.successRate);
+        return String(a.name).localeCompare(String(b.name), "fr");
+      });
+      res.json({ ok: true, data: countries });
+      return;
+    }
+
+    countries.sort((a, b) => String(a.name).localeCompare(String(b.name), "fr"));
     res.json({ ok: true, data: countries.filter((country) => country.available) });
   } catch (error) {
     console.error("[developer-api] countries read failed:", error);
@@ -462,6 +500,8 @@ apiV1Router.get("/services", async (req, res) => {
         id: service.serviceId,
         name: service.displayName,
         category: service.category,
+        iconUrl: serviceIconUrl(service.iconKey, service.displayName, service.providerCode),
+        iconFallbackUrl: serviceIconSources(service.iconKey, service.displayName, service.providerCode)[1] ?? null,
         available: availableIso.size > 0,
         price: selectedCountryId !== null ? exactPrice : null,
         priceFrom: minPrice,
@@ -533,30 +573,39 @@ async function refreshApiOrder(orderId: string, userId: string): Promise<Record<
 
   if (providerStatus.status === "received" && providerStatus.code) {
     const userRef = firestoreDb.collection("users").doc(userId);
+    let completedOrder: Record<string, any> | null = null;
     let newlyCompleted = false;
     await firestoreDb.runTransaction(async (transaction) => {
+      completedOrder = null;
+      newlyCompleted = false;
       const latestSnapshot = await transaction.get(orderRef);
       if (!latestSnapshot.exists) return;
       const latest = latestSnapshot.data() ?? {};
-      if (latest.status !== "active" || latest.smsCode) return;
+      if (latest.status !== "active" || latest.smsCode) {
+        completedOrder = latest;
+        return;
+      }
       const now = new Date().toISOString();
-      transaction.update(orderRef, {
+      const patch = {
         smsCode: providerStatus.code,
         smsText: providerStatus.text || providerStatus.code,
         smsReceivedAt: now,
         ...(providerStatus.dateTime ? { providerSmsDateTime: providerStatus.dateTime } : {}),
         status: "completed",
         updatedAt: now,
-      });
+      };
+      transaction.update(orderRef, patch);
       transaction.set(userRef, {
         successfulOrdersCount: FieldValue.increment(1),
         totalSuccessfulSpend: FieldValue.increment(Number(latest.priceNum ?? latest.price ?? 0)),
         updatedAt: now,
       }, { merge: true });
+      completedOrder = { ...latest, ...patch };
       newlyCompleted = true;
     });
 
-    if (newlyCompleted) {
+    if (newlyCompleted && completedOrder) {
+      const completed = completedOrder;
       await dispatchDeveloperWebhook(userId, "sms.received", {
         orderId,
         service: String(order.serviceId || order.serviceCode || ""),
@@ -565,7 +614,7 @@ async function refreshApiOrder(orderId: string, userId: string): Promise<Record<
         phoneNumber: String(order.phoneNumber || ""),
         smsCode: String(providerStatus.code),
         smsText: String(providerStatus.text || providerStatus.code),
-        receivedAt: new Date().toISOString(),
+        receivedAt: String(completed.smsReceivedAt || new Date().toISOString()),
       });
       await finishOrder(externalOrderId).catch((error) => {
         console.error("[developer-api] finish-order notification failed:", error);
@@ -581,26 +630,31 @@ async function refreshApiOrder(orderId: string, userId: string): Promise<Record<
         ).catch((error) => console.error("[developer-api] commission recording failed:", error));
       }
     }
-  } else if (providerStatus.status === "cancelled") {
+    return completedOrder ?? order;
+  }
+
+  if (providerStatus.status === "cancelled") {
     const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
     if (refund > 0) {
-      await atomicRefundOrder(orderId, userId, isExpired ? "expired" : "cancelled", true);
+      const newStatus = isExpired ? "expired" : "cancelled";
+      const refunded = await atomicRefundOrder(orderId, userId, newStatus, true);
+      if (refunded) return { ...order, status: newStatus, updatedAt: new Date().toISOString() };
     }
   } else if (isExpired) {
-    // On ne recrédite qu'après confirmation de l'annulation chez le fournisseur.
-    // Une erreur réseau ou fournisseur laisse la réservation intacte pour éviter
-    // un remboursement alors qu'un numéro reste encore alloué.
+    // Le remboursement reste conditionné à la confirmation de libération du numéro.
     try {
       await cancelOrder(externalOrderId);
       const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
-      if (refund > 0) await atomicRefundOrder(orderId, userId, "expired", true);
+      if (refund > 0) {
+        const refunded = await atomicRefundOrder(orderId, userId, "expired", true);
+        if (refunded) return { ...order, status: "expired", updatedAt: new Date().toISOString() };
+      }
     } catch (error) {
       console.error("[developer-api] expired number cancellation not confirmed; refund withheld:", error);
     }
   }
 
-  const latestSnapshot = await orderRef.get();
-  return latestSnapshot.exists ? latestSnapshot.data() ?? null : null;
+  return order;
 }
 
 apiV1Router.post("/orders", async (req, res) => {

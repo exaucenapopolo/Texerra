@@ -11,7 +11,7 @@ import { Link } from "wouter";
 import { useAppShellBackAction } from "../components/layout";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../lib/auth-context";
-import { svcIconUrl } from "../lib/serviceIcons";
+import { svcIconSources } from "../lib/serviceIcons";
 import { ServiceMark } from "../components/service-mark";
 import { usePersistentState, removeLocalValue } from "../lib/offline-persistence";
 
@@ -105,8 +105,6 @@ interface Country {
   available?: boolean;
   stock?: number | null;
   servicePrice?: number | null;
-  sampleSize?: number;
-  successfulOrders?: number;
   successRate?: number | null;
   reliable?: boolean;
   recommended?: boolean;
@@ -176,12 +174,12 @@ function ServiceIcon({
   service,
   size = "md",
 }: {
-  service: { name: string; icon?: string | null; iconType?: string };
+  service: { name: string; code?: string; icon?: string | null; iconType?: string };
   size?: "sm" | "md" | "lg";
 }) {
-  const iconUrl = svcIconUrl(service.icon);
+  const iconSources = svcIconSources(service.icon, service.name, service.code);
   const markSize = size === "sm" ? "compact" : size === "lg" ? "large" : "standard";
-  return <ServiceMark src={iconUrl} label={service.name} size={markSize} />;
+  return <ServiceMark sources={iconSources} label={service.name} size={markSize} />;
 }
 
 // ─── Étapes ──────────────────────────────────────────────────────────────────
@@ -961,10 +959,7 @@ export default function Order() {
                                           <span className="text-[9px] font-bold rounded px-1 py-0.5 bg-emerald-100 text-emerald-700">Recommandé</span>
                                         )}
                                         {country.successRate != null && country.reliable && (
-                                          <span className="text-[9px] font-bold rounded px-1 py-0.5 bg-sky-50 text-sky-700">{country.successRate.toFixed(1)} % de réussite · {country.sampleSize} commandes</span>
-                                        )}
-                                        {country.sampleSize != null && country.sampleSize > 0 && !country.reliable && (
-                                          <span className="text-[9px] rounded px-1 py-0.5 bg-gray-100 text-gray-500">Historique limité ({country.sampleSize})</span>
+                                          <span className="text-[9px] font-bold rounded px-1 py-0.5 bg-sky-50 text-sky-700">{country.successRate.toFixed(1)} % de réussite</span>
                                         )}
                                         {country.dialCode && (
                                           <span className="text-[10px] text-primary font-mono font-bold">

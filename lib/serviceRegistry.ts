@@ -1,4 +1,5 @@
 // lib/serviceRegistry.ts
+import { resolveServiceIconKey } from "./service-branding.js";
 // Registre central des services Texerra — source de vérité unique.
 // NE JAMAIS confondre serviceId (interne) et providerCode (code officiel Grizzly).
 
@@ -124,17 +125,27 @@ export function resolveServiceMeta(providerCode: string, officialName: string): 
   const name = String(officialName ?? "").trim();
   if (!code || !name) return null;
   const known = SERVICE_REGISTRY[code];
-  if (known) return { ...known, officialName: name, lastVerifiedAt: new Date().toISOString() };
+  if (known) {
+    const iconKey = resolveServiceIconKey(known.iconKey, name, code);
+    return {
+      ...known,
+      iconType: iconKey ? (known.iconType === "local" ? "official" : "simpleicons") : "none",
+      iconKey,
+      officialName: name,
+      lastVerifiedAt: new Date().toISOString(),
+    };
+  }
   const slug = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
     .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "service";
+  const iconKey = resolveServiceIconKey(null, name, code);
   return {
     serviceId: `${slug}-${code}`,
     provider: "grizzlysms",
     providerCode: code,
     officialName: name,
     displayName: name,
-    iconType: "none",
-    iconKey: null,
+    iconType: iconKey ? "simpleicons" : "none",
+    iconKey,
     category: categoryFromOfficialName(name),
     popularRank: null,
     enabled: true,

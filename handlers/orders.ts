@@ -106,7 +106,9 @@ export async function atomicRefundOrder(
   const userRef = firestoreDb.collection("users").doc(userId);
   const refundRef = firestoreDb.collection("order_refunds").doc(orderId);
 
+  let refundEventData: Record<string, any> | null = null;
   const refunded = await firestoreDb.runTransaction(async (transaction) => {
+    refundEventData = null;
     const orderDoc = await transaction.get(orderRef);
     if (!orderDoc.exists) return false;
     const orderData = orderDoc.data();
@@ -128,6 +130,7 @@ export async function atomicRefundOrder(
     const refundAmount = Number(paidAmount.toFixed(4));
     const now = new Date().toISOString();
     const currency = String(orderData.currency ?? "EUR");
+    refundEventData = { ...orderData, status: newStatus, refundedAmount: refundAmount.toFixed(4), refundCurrency: currency, refundedAt: now, updatedAt: now };
     transaction.update(orderRef, {
       status: newStatus,
       refundedAmount: refundAmount.toFixed(4),
@@ -146,17 +149,15 @@ export async function atomicRefundOrder(
     });
     return true;
   });
-  if (refunded) {
-    const latest = await orderRef.get();
-    const data = latest.data() ?? {};
+  if (refunded && refundEventData) {
     await dispatchDeveloperWebhook(userId, newStatus === "expired" ? "order.expired" : "order.refunded", {
       orderId,
-      service: String(data.serviceId || data.serviceCode || ""),
-      serviceName: String(data.serviceName || "Service"),
-      countryCode: String(data.countryCode || ""),
-      amount: Number(data.refundedAmount ?? 0),
-      currency: String(data.refundCurrency ?? "EUR"),
-      refundedAt: data.refundedAt ?? new Date().toISOString(),
+      service: String(refundEventData.serviceId || refundEventData.serviceCode || ""),
+      serviceName: String(refundEventData.serviceName || "Service"),
+      countryCode: String(refundEventData.countryCode || ""),
+      amount: Number(refundEventData.refundedAmount ?? 0),
+      currency: String(refundEventData.refundCurrency ?? "EUR"),
+      refundedAt: refundEventData.refundedAt ?? new Date().toISOString(),
     });
   }
   return refunded;
