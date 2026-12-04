@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { FieldPath, FieldValue } from "firebase-admin/firestore";
 import { firestoreDb } from "../lib/firebase-admin.js";
 import { checkOrder, cancelOrder, finishOrder, GRIZZLY_COUNTRIES } from "../lib/grizzlysms.js";
+import { dispatchDeveloperWebhook } from "../lib/developer-webhooks.js";
 import { getCachedPrices, computeSellingPrice, grizzlyIdFromIso } from "../lib/priceCache.js";
 import { SERVICE_REGISTRY } from "../lib/serviceRegistry.js";
 import { sendSmsCodeEmail } from "../lib/mailer.js";
@@ -55,7 +56,9 @@ router.post("/scheduled/order-poll", async (req: Request, res: Response) => {
           const nowIso = new Date().toISOString();
           transaction.update(orderRef, {
             smsCode: String(result.code),
-            smsText: String(result.code),
+            smsText: String(result.text || result.code),
+            smsReceivedAt: nowIso,
+            ...(result.dateTime ? { providerSmsDateTime: result.dateTime } : {}),
             status: "completed",
             smsEmailStatus: "pending",
             updatedAt: nowIso,
@@ -64,7 +67,7 @@ router.post("/scheduled/order-poll", async (req: Request, res: Response) => {
             id: notificationRef.id,
             type: "sms_code",
             title: "Votre code SMS est arrivé",
-            message: "Le code " + result.code + " pour " + String(order.serviceCode || "votre service").toUpperCase() + " est disponible.",
+            message: "Le code " + result.code + " pour " + String(order.serviceName || SERVICE_REGISTRY[String(order.serviceCode || "")]?.displayName || "votre service") + " est disponible.",
             orderId,
             url: "/dashboard?order=" + encodeURIComponent(orderId),
             serviceCode: order.serviceCode,
@@ -84,19 +87,29 @@ router.post("/scheduled/order-poll", async (req: Request, res: Response) => {
         if (!newlyCompleted) continue;
         completed++;
         finishOrder(externalOrderId).catch(() => {});
+        await dispatchDeveloperWebhook(userId, "sms.received", {
+          orderId,
+          service: String(order.serviceId || order.serviceCode || ""),
+          serviceName: String(order.serviceName || SERVICE_REGISTRY[String(order.serviceCode || "")]?.displayName || "Service"),
+          countryCode: String(order.countryCode || ""),
+          phoneNumber: String(order.phoneNumber || ""),
+          smsCode: String(result.code),
+          smsText: String(result.text || result.code),
+          receivedAt: nowIso,
+        });
 
         await recordUserCommunication(userId,{channel:"in_app",status:"sent",source:"automatic",
           eventKey:"sms-code-in-app-"+orderId,templateId:"sms_code",subject:"Votre code SMS est arrivé",
-          message:"Code : "+result.code+" · "+String(order.serviceCode||"Service").toUpperCase()+" · "+String(order.phoneNumber||""),
+          message:"Code : "+result.code+" · "+String(order.serviceName || SERVICE_REGISTRY[String(order.serviceCode || "")]?.displayName || "Service")+" · "+String(order.phoneNumber||""),
           notificationId:notificationRef.id,orderId}).catch(error=>console.error("[notifications] SMS in-app history error:",error));
         try{
           const pushResult=await sendUserPush(userId,{title:"Votre code SMS est arrivé",
-            body:"Code : "+result.code+" · "+String(order.serviceCode||"Service").toUpperCase()+" · "+String(order.phoneNumber||""),
+            body:"Code : "+result.code+" · "+String(order.serviceName || SERVICE_REGISTRY[String(order.serviceCode || "")]?.displayName || "Service")+" · "+String(order.phoneNumber||""),
             url:"/dashboard?order="+encodeURIComponent(orderId),type:"sms_code",tag:"sms-"+orderId,orderId,notificationId:notificationRef.id});
           if(pushResult.successCount>0||pushResult.failureCount>0){
             await recordUserCommunication(userId,{channel:"push",status:pushResult.successCount>0?"sent":"failed",source:"automatic",
               eventKey:"sms-code-push-"+orderId,templateId:"sms_code",subject:"Votre code SMS est arrivé",
-              message:"Code : "+result.code+" · "+String(order.serviceCode||"Service").toUpperCase()+" · "+String(order.phoneNumber||""),
+              message:"Code : "+result.code+" · "+String(order.serviceName || SERVICE_REGISTRY[String(order.serviceCode || "")]?.displayName || "Service")+" · "+String(order.phoneNumber||""),
               notificationId:notificationRef.id,orderId,pushSuccessCount:pushResult.successCount,pushFailureCount:pushResult.failureCount,
               ...(pushResult.receiptKey?{pushReceiptKey:pushResult.receiptKey}:{})});
           }

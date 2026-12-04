@@ -479,11 +479,11 @@ const SECTIONS: FaqSection[] = [
       },
       {
         q: "Quel est le délai de réception du SMS ?",
-        a: "Le délai moyen de livraison est de 2 à 7 minutes. Dans la plupart des cas, le code arrive en moins de 60 secondes. Si après 20 minutes aucun SMS n'a été reçu, l'opération a probablement échoué — votre argent est automatiquement remboursé sur votre solde Texerra.",
+        a: "Le délai habituel de réception est de 2 à 7 minutes. Selon le service et le réseau, certains SMS peuvent prendre jusqu’à environ 18 à 19 minutes. Le compte à rebours affiché sur votre commande indique la durée réelle de validité. Si aucun SMS n’arrive avant l’expiration, le remboursement est effectué sur votre solde après confirmation de la libération du numéro.",
       },
       {
         q: "Puis-je utiliser le même numéro plusieurs fois ?",
-        a: "Non. Chaque numéro est à usage unique. Une fois la commande terminée ou expirée, le numéro ne peut plus être utilisé. Cela garantit que chaque activation est propre et non associée à un compte précédent.",
+        a: "Chaque numéro est temporaire et réservé à une seule commande. Une fois la commande terminée ou expirée, le numéro ne peut pas être réutilisé.",
       },
       {
         q: "Combien de temps le numéro reste-t-il actif ?",
@@ -524,7 +524,7 @@ const SECTIONS: FaqSection[] = [
       },
       {
         q: "Que se passe-t-il si je ne reçois pas le SMS ?",
-        a: "Si le SMS n'est pas reçu pendant la durée de validité du numéro (20 minutes), la commande expire automatiquement et le montant est remboursé sur votre solde Texerra. Vous pouvez aussi annuler manuellement depuis le tableau de bord à partir de 5 minutes après l'achat. Le remboursement est effectué après confirmation de l'annulation par le fournisseur.",
+        a: "Si le SMS n’arrive pas avant la fin du compte à rebours, la commande expire. Le montant est recrédité sur votre solde Texerra uniquement après confirmation que le numéro a bien été libéré. Lorsque l’option est disponible, l’annulation manuelle apparaît directement sur la commande.",
       },
       {
         q: "Certains services sont-ils plus difficiles que d'autres ?",
@@ -549,7 +549,7 @@ const SECTIONS: FaqSection[] = [
                 { tip: "Changez d'adresse IP", desc: "Utilisez un autre réseau Wi-Fi ou désactivez votre VPN si vous en avez un actif. Votre IP peut être marquée comme suspecte." },
                 { tip: "Déconnectez-vous des autres comptes", desc: "Sur l'application concernée, déconnectez tout compte existant avant de tenter la vérification." },
                 { tip: "Utilisez un appareil différent", desc: "Si possible, essayez depuis un autre téléphone ou ordinateur, idéalement sur un réseau différent." },
-                { tip: "Attendez quelques minutes", desc: "Parfois les SMS arrivent avec un léger délai. Patientez 5 à 7 minutes avant de conclure à un échec." },
+                { tip: "Attendez quelques minutes", desc: "La réception peut parfois prendre plus de temps. Fiez-vous au compte à rebours de la commande et attendez sa fin avant de conclure à un échec." },
               ].map((item, i) => (
                 <li key={i} className="flex gap-3">
                   <CheckCircle2 className="w-4 h-4 text-green-500 shrink-0 mt-0.5" />
@@ -611,7 +611,7 @@ const SECTIONS: FaqSection[] = [
       },
       {
         q: "Est-il légal d'utiliser des numéros virtuels ?",
-        a: "L'utilisation de numéros virtuels est légale dans la grande majorité des pays pour des usages personnels légitimes : créer des comptes sur des plateformes, protéger sa vie privée, tester des applications. Il est en revanche interdit de les utiliser pour des activités frauduleuses, du spam ou toute forme d'arnaque. Texerra se réserve le droit de bloquer tout compte utilisé à des fins malveillantes.",
+        a: "La légalité dépend du pays et de l’usage. Utilisez Texerra uniquement dans un cadre licite, pour des services que vous êtes autorisé à utiliser et dans le respect des règles des plateformes concernées. Il est interdit de s’en servir pour la fraude, le spam, l’usurpation d’identité ou pour contourner les contrôles de sécurité, d’identité ou d’inscription d’un service tiers.",
       },
       {
         q: "Un autre utilisateur peut-il voir les SMS reçus sur mon numéro ?",
@@ -648,11 +648,11 @@ const SECTIONS: FaqSection[] = [
       },
       {
         q: "Est-ce vraiment un vrai numéro actif ?",
-        a: "Oui. Texerra SMS vous fournit de vrais numéros actifs dans les pays de votre choix — pas des numéros fictifs. Ils reçoivent des SMS réels et sont acceptés par toutes les grandes plateformes mondiales.",
+        a: "Texerra attribue de véritables numéros temporaires. Leur acceptation dépend toutefois du service tiers : certaines plateformes peuvent refuser les numéros virtuels ou limiter leur utilisation. Texerra ne peut pas garantir qu’un numéro sera accepté partout.",
       },
       {
         q: "Combien de temps faut-il pour obtenir un numéro ?",
-        a: "Moins de 60 secondes. Dès que votre commande est validée, votre numéro est attribué et prêt à recevoir des SMS. En moyenne, nos clients reçoivent leur code de vérification en 45 secondes.",
+        a: "Le numéro est généralement attribué rapidement après validation de la commande. La réception du SMS est une étape distincte : elle prend habituellement 2 à 7 minutes et peut parfois aller jusqu’à environ 18 à 19 minutes.",
       },
       {
         q: "Comment acheter un numéro virtuel ?",

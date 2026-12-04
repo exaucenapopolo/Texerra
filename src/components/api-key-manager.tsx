@@ -11,6 +11,9 @@ type ApiKeyInfo = {
   prefix?: string;
   createdAt?: string | null;
   lastUsedAt?: string | null;
+  totalRequests?: number;
+  requestsToday?: number;
+  rateLimitPerMinute?: number;
 };
 
 type ApiResponse<T> = {
@@ -174,6 +177,9 @@ export default function ApiKeyManager() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-gray-500">
                 <p>Créée le : <strong className="text-gray-700">{formatDate(keyInfo.createdAt)}</strong></p>
                 <p>Dernière utilisation : <strong className="text-gray-700">{formatDate(keyInfo.lastUsedAt)}</strong></p>
+                <p>Requêtes totales : <strong className="text-gray-700">{(keyInfo.totalRequests ?? 0).toLocaleString("fr-FR")}</strong></p>
+                <p>Requêtes aujourd’hui : <strong className="text-gray-700">{(keyInfo.requestsToday ?? 0).toLocaleString("fr-FR")}</strong></p>
+                <p>Limite : <strong className="text-gray-700">{keyInfo.rateLimitPerMinute ?? 120} / minute</strong></p>
               </div>
             </div>
           ) : (

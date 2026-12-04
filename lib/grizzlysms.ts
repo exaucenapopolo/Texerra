@@ -271,7 +271,12 @@ export type GrizzlyPrices = Record<string, Record<string, GrizzlyPriceEntry>>;
 
 export interface GrizzlyOrder {
   id: number;
-  phone: string;   // includes country prefix, e.g. "237XXXXXXXXX"
+  phone: string;
+  activationCost?: number;
+  activationTime?: string;
+  activationCancel?: string;
+  activationEnd?: string;
+  canGetAnotherSms?: boolean;
 }
 
 // ─── API calls ───────────────────────────────────────────────────────────────
@@ -284,45 +289,87 @@ export async function getBalance(): Promise<number> {
   return match ? parseFloat(match[1]) : 0;
 }
 
-/** Get all prices (public call, no key needed for this but we include it) */
+/** Get all prices from the provider. */
 export async function getAllPrices(): Promise<GrizzlyPrices> {
   return callJson<GrizzlyPrices>({ action: "getPrices" });
 }
 
-/** Buy a virtual number.
- *  countryId = grizzlysms numeric country ID
- *  serviceCode = grizzlysms service short code (e.g. "ig")
- */
+export interface GrizzlyServiceName { code: string; name: string; }
+let serviceListCache: { data: GrizzlyServiceName[]; expiresAt: number } | null = null;
+let serviceListInFlight: Promise<GrizzlyServiceName[]> | null = null;
+
+/** Official service catalogue: provider code + human-readable name. */
+export async function getServiceList(): Promise<GrizzlyServiceName[]> {
+  if (serviceListCache && serviceListCache.expiresAt > Date.now()) return serviceListCache.data;
+  if (serviceListInFlight) return serviceListInFlight;
+  serviceListInFlight = callJson<{ status?: string; services?: Array<{ code?: unknown; name?: unknown }> }>({ action: "getServicesList" })
+    .then((response) => {
+      if (response.status !== "success" || !Array.isArray(response.services)) throw new Error("service_catalog_unavailable");
+      const unique = new Map<string, GrizzlyServiceName>();
+      for (const item of response.services) {
+        const code = String(item.code ?? "").trim().toLowerCase();
+        const name = String(item.name ?? "").trim();
+        if (code && name) unique.set(code, { code, name });
+      }
+      const data = [...unique.values()];
+      serviceListCache = { data, expiresAt: Date.now() + 30 * 60_000 };
+      return data;
+    }).finally(() => { serviceListInFlight = null; });
+  return serviceListInFlight;
+}
+
+/** Request a number with real activation timing metadata. */
 export async function buyNumber(countryId: number, serviceCode: string): Promise<GrizzlyOrder> {
-  const text = await call({ action: "getNumber", service: serviceCode, country: countryId });
-  // Response: "ACCESS_NUMBER:ID:PHONE"
+  const text = (await call({ action: "getNumberV2", service: serviceCode, country: countryId })).trim();
   if (text === "NO_NUMBERS") throw new Error("no_numbers");
   if (text === "NO_BALANCE") throw new Error("no_balance");
   if (text.startsWith("BAD_")) throw new Error(`grizzly_error:${text}`);
-
-  const match = text.match(/ACCESS_NUMBER:(\d+):(\d+)/);
-  if (!match) throw new Error(`Unexpected GrizzlySMS response: ${text}`);
-  return { id: parseInt(match[1], 10), phone: match[2] };
+  let data: Record<string, unknown>;
+  try { data = JSON.parse(text) as Record<string, unknown>; }
+  catch { throw new Error("activation_response_invalid"); }
+  const id = Number(data.activationId);
+  const phone = String(data.phoneNumber ?? "").trim();
+  if (!Number.isSafeInteger(id) || id <= 0 || !/^\d{6,20}$/.test(phone)) throw new Error("activation_response_invalid");
+  const activationCost = Number(data.activationCost);
+  return {
+    id, phone,
+    ...(Number.isFinite(activationCost) && activationCost > 0 ? { activationCost } : {}),
+    ...(typeof data.activationTime === "string" ? { activationTime: data.activationTime } : {}),
+    ...(typeof data.activationCancel === "string" ? { activationCancel: data.activationCancel } : {}),
+    ...(typeof data.activationEnd === "string" ? { activationEnd: data.activationEnd } : {}),
+    canGetAnotherSms: String(data.canGetAnotherSms ?? "0") === "1" || data.canGetAnotherSms === true,
+  };
 }
 
-/** Check order status and get SMS code if available.
- *  Returns null if still waiting, or the SMS code string if received.
- *  Throws if cancelled/expired.
- */
-export async function checkOrder(orderId: number): Promise<{ status: "waiting" | "received" | "cancelled"; code?: string }> {
-  const text = await call({ action: "getStatus", id: orderId });
-
-  if (text === "STATUS_WAIT_CODE" || text === "STATUS_WAIT_RETRY") {
+/** Read activation status v2. Preserve the complete message and arrival time. */
+export async function checkOrder(orderId: number): Promise<{
+  status: "waiting" | "received" | "cancelled";
+  code?: string;
+  text?: string;
+  dateTime?: string;
+}> {
+  const response = (await call({ action: "getStatusV2", id: orderId })).trim();
+  if (response === "STATUS_CANCEL" || response === "NO_ACTIVATION") return { status: "cancelled" };
+  if (response === "STATUS_WAIT_CODE" || response === "STATUS_WAIT_RETRY") return { status: "waiting" };
+  try {
+    const payload = JSON.parse(response) as Record<string, unknown>;
+    const status = String(payload.status ?? "").toUpperCase();
+    if (["STATUS_CANCEL", "CANCELLED", "CANCELED", "NO_ACTIVATION"].includes(status)) return { status: "cancelled" };
+    const sms = payload.sms && typeof payload.sms === "object" ? payload.sms as Record<string, unknown> : null;
+    if (sms) {
+      const code = String(sms.code ?? "").trim();
+      const message = String(sms.text ?? code).trim();
+      if (code) return { status: "received", code, text: message || code, ...(typeof sms.dateTime === "string" ? { dateTime: sms.dateTime } : {}) };
+    }
+    return { status: "waiting" };
+  } catch {
+    // Compatibility with legacy status strings returned by some activations.
+    if (response.startsWith("STATUS_OK:")) {
+      const code = response.slice("STATUS_OK:".length).trim();
+      return { status: "received", code, text: code };
+    }
     return { status: "waiting" };
   }
-  if (text.startsWith("STATUS_OK:")) {
-    return { status: "received", code: text.replace("STATUS_OK:", "").trim() };
-  }
-  if (text === "STATUS_CANCEL" || text === "NO_ACTIVATION") {
-    return { status: "cancelled" };
-  }
-  // Unknown status — treat as waiting
-  return { status: "waiting" };
 }
 
 /** Cancel an order (refund) */

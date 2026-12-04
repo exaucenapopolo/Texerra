@@ -17,6 +17,7 @@ import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query";
 import { CURRENCIES, getCurrency } from "../lib/currencies";
 import { isWebPushConfigured, requestTexerraPush, disableTexerraPush } from "../lib/push-notifications";
 import ApiKeyManager from "../components/api-key-manager";
+import DeveloperWebhookManager from "../components/developer-webhook-manager";
 import { svcIconUrl as officialServiceIconUrl } from "../lib/serviceIcons";
 import { getOrderCancellationRemainingMs } from "../../lib/order-cancellation.js";
 
@@ -330,8 +331,13 @@ function timeRemaining(expiresAt: string | null | undefined): string | null {
 export interface Order {
   id: string;
   serviceCode: string;
+  serviceName?: string | null;
+  serviceId?: string | null;
   serviceIcon?: string | null;
   countryCode: string;
+  cancelAvailableAt?: string | null;
+  smsText?: string | null;
+  smsReceivedAt?: string | null;
   phoneNumber?: string | null;
   smsCode?: string | null;
   status: string;
@@ -877,7 +883,7 @@ function ActiveOrderCard({ orderId, currency }: { orderId: string; currency?: st
     }
 
     const updateCancellationClock = () => {
-      const waitMs = getOrderCancellationRemainingMs(order.createdAt);
+      const waitMs = getOrderCancellationRemainingMs(order.createdAt, Date.now(), order.cancelAvailableAt);
       if (waitMs === null) {
         setCanCancelOrder(false);
         setCancelCountdown(null);
@@ -918,7 +924,7 @@ function ActiveOrderCard({ orderId, currency }: { orderId: string; currency?: st
   const meta = getStatusMeta(order.status);
   const iconUrl = svcIconUrl(order.serviceCode, order.serviceIcon);
   const country = resolveCountryFromPhone(order.phoneNumber, order.countryCode);
-  const displayService = serviceDisplayName(order.serviceCode);
+  const displayService = order.serviceName || serviceDisplayName(order.serviceCode);
   const localPrice = order.price !== undefined ? formatLocalPrice(order.price, currency) : null;
 
   const copyText = (text: string, key: string) => {
@@ -1031,6 +1037,8 @@ function ActiveOrderCard({ orderId, currency }: { orderId: string; currency?: st
             <div className="min-w-0">
               <div className="text-[10px] uppercase font-bold tracking-wider mb-0.5" style={{ color: "#166534" }}>Code de vérification</div>
               <span className="font-mono font-black text-xl tracking-[0.15em] break-all" style={{ color: "#166534" }}>{order.smsCode}</span>
+              {order.smsText && order.smsText !== order.smsCode && <p className="mt-2 text-xs leading-relaxed text-gray-700 whitespace-pre-wrap break-words">{order.smsText}</p>}
+              {order.smsReceivedAt && <p className="mt-1 text-[10px] text-gray-500">Reçu le {new Date(order.smsReceivedAt).toLocaleString("fr-FR")}</p>}
             </div>
             <button
               onClick={() => copyText(order.smsCode!, "code")}
@@ -1107,7 +1115,7 @@ function PastOrderCard({
   const date = new Date(order.createdAt).toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric" });
   const iconUrl = svcIconUrl(order.serviceCode, order.serviceIcon);
   const country = resolveCountryFromPhone(order.phoneNumber, order.countryCode);
-  const displayService = serviceDisplayName(order.serviceCode);
+  const displayService = order.serviceName || serviceDisplayName(order.serviceCode);
   const localPrice = order.price !== undefined ? formatLocalPrice(order.price, currency) : null;
 
   const phoneWithPrefix = order.phoneNumber ?? "";
@@ -1265,6 +1273,8 @@ function PastOrderCard({
                         {copied === "code" ? <CheckCircle2 className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                         Copier
                       </button>
+                      {order.smsText && order.smsText !== order.smsCode && <p className="mt-2 text-[11px] leading-relaxed text-gray-700 whitespace-pre-wrap break-words">{order.smsText}</p>}
+                      {order.smsReceivedAt && <p className="mt-1 text-[10px] text-gray-500">Reçu le {new Date(order.smsReceivedAt).toLocaleString("fr-FR")}</p>}
                     </>
                   ) : (
                     <div className="flex items-center gap-2 text-gray-500">
@@ -1693,6 +1703,7 @@ function ProfileTab({ me }: { me: UserProfile }) {
           </div>
 
           <ApiKeyManager />
+          <DeveloperWebhookManager />
 
           <section className="rounded-2xl p-5 sm:p-6 space-y-4" style={{ background: BRAND.surface, border: "1px solid " + BRAND.border }}>
             <div className="flex items-start gap-3">
@@ -1717,7 +1728,7 @@ function ProfileTab({ me }: { me: UserProfile }) {
             <div className="rounded-xl p-4 flex items-center justify-between gap-3" style={{ background: BRAND.borderSoft }}>
               <div className="min-w-0">
                 <p className="text-sm font-bold text-gray-900">Rappels personnalisés</p>
-                <p className="text-xs text-gray-500 mt-1">Recevoir chaque jour une suggestion personnalisée sur les services, les pays et les tarifs disponibles.</p>
+                <p className="text-xs text-gray-500 mt-1">Recevoir une suggestion utile sur les services, les pays et les tarifs disponibles. Cette option est désactivée tant que vous ne l’activez pas.</p>
               </div>
               <button type="button" role="switch" aria-checked={retentionEnabled} onClick={toggleRetention} disabled={notificationSaving} className="relative w-11 h-6 rounded-full shrink-0 transition-colors disabled:opacity-50" style={{ background: retentionEnabled ? BRAND.success : "#B8B2A8" }}>
                 <span className="absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform" style={{ transform: retentionEnabled ? "translateX(22px)" : "translateX(2px)" }} />

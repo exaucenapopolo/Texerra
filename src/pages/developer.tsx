@@ -280,7 +280,12 @@ export default function DeveloperPage() {
           <div className="mt-4 space-y-3 text-sm leading-6 text-[#625b52]">
             <p><code>GET /account</code> renvoie le solde disponible du portefeuille lié à votre clé, ainsi que la devise du compte. Votre application peut vérifier ce solde avant de proposer un achat.</p>
             <p><code>GET /countries</code> renvoie les pays qui disposent actuellement d’au moins un service, avec leur code ISO, le nombre de services disponibles et le prix minimum constaté.</p>
-            <p><code>GET /services</code> renvoie le catalogue. Ajoutez <code>?country=CM</code> pour obtenir les prix des services au Cameroun. Sans ce paramètre, l’API présente les services et leur prix minimum parmi les pays disponibles.</p>
+            <p><code>GET /services</code> renvoie le catalogue actualisé, avec les noms officiels des services et les catégories Texerra. Ajoutez <code>?country=CM</code> pour obtenir les prix des services disponibles au Cameroun.</p>
+            <p><code>GET /usage</code> indique le nombre de requêtes total et quotidien, le quota utilisé pendant la minute courante et l’heure de réinitialisation.</p>
+            <p><strong className="text-[#51483e]">Réception du SMS :</strong> le délai habituel est de 2 à 7 minutes ; certains messages peuvent prendre jusqu’à environ 18 à 19 minutes. Le compte à rebours de chaque commande indique sa durée réelle de validité. L’API renvoie le code, le texte complet et l’heure de réception lorsque le SMS arrive.</p>
+            <p><strong className="text-[#51483e]">Limites d’une activation :</strong> une commande attribue un numéro temporaire pour une activation. La validité et l’ouverture de l’annulation suivent les informations renvoyées pour cette activation. Le remboursement n’est confirmé qu’après validation de la libération du numéro ; une annulation trop tôt ou un SMS déjà reçu renvoie un conflit HTTP <code>409</code>.</p>
+            <p><strong className="text-[#51483e]">Compatibilité :</strong> les stocks et l’acceptation des numéros varient selon le pays et le service tiers. Une plateforme peut refuser certains numéros virtuels ; Texerra ne garantit pas l’acceptation universelle ni le succès d’une inscription externe.</p>
+            <p><strong className="text-[#51483e]">Idempotence des achats :</strong> fournissez un <code>Idempotency-Key</code> unique de 8 à 128 caractères pour chaque nouvel achat. En cas de délai réseau, renvoyez la même requête avec la même clé ; pour un nouvel achat, générez une autre clé. Ne relancez pas une commande incertaine avec une nouvelle clé avant d’avoir vérifié son état.</p>
             <p>Chaque service possède un identifiant dans le champ <code>id</code>. Utilisez cet identifiant exact pour commander : ne devinez pas le nom ni le code du service. Les montants retournés sont les prix de vente affichés par Texerra, en EUR, et non les coûts internes des fournisseurs.</p>
           </div>
           <div className="mt-4 rounded-2xl bg-[#faf8f4] p-4">
@@ -354,11 +359,24 @@ export default function DeveloperPage() {
           <ul className="mt-4 space-y-3 text-sm leading-6 text-[#625b52]">
             <li><strong className="text-[#29231f]">Clé privée :</strong> ne la partagez pas, ne la publiez pas et ne la placez pas dans le navigateur. Si elle est exposée, révoquez-la depuis votre profil et générez-en une nouvelle.</li>
             <li><strong className="text-[#29231f]">Une clé active par compte :</strong> la régénération invalide immédiatement la précédente. Les intégrations qui utilisent l’ancienne clé doivent être mises à jour.</li>
-            <li><strong className="text-[#29231f]">Limite d’utilisation :</strong> 120 requêtes par minute et par clé. Évitez les appels répétitifs inutiles et mettez en cache les informations qui n’ont pas besoin d’être rechargées à chaque affichage.</li>
+            <li><strong className="text-[#29231f]">Limite d’utilisation :</strong> 120 requêtes par minute et par clé. Consultez <code>GET /usage</code> pour connaître votre consommation et le quota restant. Une réponse <code>429</code> inclut <code>Retry-After</code>.</li>
+            <li><strong className="text-[#29231f]">Webhooks :</strong> configurez vos événements dans Tableau de bord → Profil → Webhooks développeur. Vérifiez la signature HMAC-SHA256 sur votre serveur et dédupliquez chaque livraison.</li>
+            <li><strong className="text-[#29231f]">Utilisation autorisée :</strong> l’API est destinée aux usages licites, aux applications que vous possédez ou exploitez et aux tests autorisés. Ne l’utilisez pas pour contourner les contrôles de sécurité, d’identité ou d’inscription de services tiers.</li>
             <li><strong className="text-[#29231f]">Solde :</strong> l’API utilise le portefeuille de votre compte Texerra. Elle ne recharge pas automatiquement le compte : vous devez approvisionner votre portefeuille par les moyens habituels.</li>
             <li><strong className="text-[#29231f]">Données privées :</strong> une clé ne peut consulter que le solde, les commandes et les informations du compte auquel elle appartient.</li>
             <li><strong className="text-[#29231f]">Disponibilité :</strong> les pays, les services, les stocks et les prix peuvent évoluer. Consultez le catalogue au moment où votre utilisateur souhaite commander.</li>
           </ul>
+        </section>
+
+        <section className="rounded-3xl border border-[#e6ded2] bg-white p-5 shadow-sm sm:p-7">
+          <h2 className="text-lg font-extrabold text-[#29231f]">Webhooks : recevoir les événements automatiquement</h2>
+          <div className="mt-4 space-y-3 text-sm leading-6 text-[#625b52]">
+            <p>Un webhook informe votre serveur lorsqu’un événement survient, sans interrogation répétée de l’API. Configurez une URL HTTPS et choisissez les événements depuis votre profil.</p>
+            <p>Événements : <code>order.created</code>, <code>sms.received</code>, <code>order.refunded</code> et <code>order.expired</code>.</p>
+            <p>La signature est transmise dans <code>X-Texerra-Signature</code> sous la forme <code>t=HORODATAGE,v1=HMAC_SHA256</code> calculée sur <code>horodatage.corps_brut</code>. Vérifiez la signature avec le secret affiché lors de la création et utilisez <code>X-Texerra-Delivery</code> pour éviter de traiter deux fois un même événement.</p>
+            <p>Les livraisons récentes et leur résultat HTTP sont consultables dans le profil. Les redirections ne sont pas suivies et une indisponibilité de votre endpoint ne doit pas interrompre vos opérations Texerra.</p>
+            <p>Les secrets de signature sont chiffrés côté serveur avant leur enregistrement ; conservez le secret affiché lors de la configuration dans votre propre gestionnaire de secrets.</p>
+          </div>
         </section>
 
         <section className="rounded-3xl border border-[#e6ded2] bg-white p-5 shadow-sm sm:p-7">

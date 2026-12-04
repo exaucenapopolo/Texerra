@@ -10,7 +10,11 @@ import {
   cancelOrder,
   finishOrder,
   GRIZZLY_COUNTRIES,
+  getServiceList,
 } from "../lib/grizzlysms.js";
+import { getServiceMeta, resolveServiceMeta } from "../lib/serviceRegistry.js";
+import { getActivationTiming } from "../lib/activation-timing.js";
+import { dispatchDeveloperWebhook } from "../lib/developer-webhooks.js";
 import { getCachedPrices, countryIdFromCode, sellingPrice } from "../lib/priceCache.js";
 import { sendSmsCodeEmail, sendCancellationEmail } from "../lib/mailer.js";
 import { requireAuth } from "../lib/requireAuth.js";
@@ -102,7 +106,7 @@ export async function atomicRefundOrder(
   const userRef = firestoreDb.collection("users").doc(userId);
   const refundRef = firestoreDb.collection("order_refunds").doc(orderId);
 
-  return await firestoreDb.runTransaction(async (transaction) => {
+  const refunded = await firestoreDb.runTransaction(async (transaction) => {
     const orderDoc = await transaction.get(orderRef);
     if (!orderDoc.exists) return false;
     const orderData = orderDoc.data();
@@ -112,17 +116,14 @@ export async function atomicRefundOrder(
 
     const externalOrderId = Number(orderData.externalOrderId);
     if (!Number.isSafeInteger(externalOrderId) || externalOrderId <= 0) return false;
-
     const refundDoc = await transaction.get(refundRef);
     if (refundDoc.exists) return false;
     const userDoc = await transaction.get(userRef);
     if (!userDoc.exists) return false;
 
-    // Prix enregistré au moment de l'achat : aucune somme venant du client HTTP.
     const paidAmount = Number.parseFloat(String(orderData.price ?? orderData.priceNum ?? ""));
     const currentBalance = Number.parseFloat(String(userDoc.data()?.balance ?? ""));
-    if (!Number.isFinite(paidAmount) || paidAmount <= 0 ||
-        !Number.isFinite(currentBalance) || currentBalance < 0) return false;
+    if (!Number.isFinite(paidAmount) || paidAmount <= 0 || !Number.isFinite(currentBalance) || currentBalance < 0) return false;
 
     const refundAmount = Number(paidAmount.toFixed(4));
     const now = new Date().toISOString();
@@ -136,11 +137,7 @@ export async function atomicRefundOrder(
       providerCancellationConfirmedAt: now,
       updatedAt: now,
     });
-    transaction.update(userRef, {
-      balance: (currentBalance + refundAmount).toFixed(4),
-      updatedAt: now,
-    });
-    // Écriture unique et atomique : empêche un deuxième recrédit de la commande.
+    transaction.update(userRef, { balance: (currentBalance + refundAmount).toFixed(4), updatedAt: now });
     transaction.set(refundRef, {
       orderId, userId, amount: refundAmount.toFixed(4), currency,
       status: "completed", reason: newStatus,
@@ -149,6 +146,20 @@ export async function atomicRefundOrder(
     });
     return true;
   });
+  if (refunded) {
+    const latest = await orderRef.get();
+    const data = latest.data() ?? {};
+    await dispatchDeveloperWebhook(userId, newStatus === "expired" ? "order.expired" : "order.refunded", {
+      orderId,
+      service: String(data.serviceId || data.serviceCode || ""),
+      serviceName: String(data.serviceName || "Service"),
+      countryCode: String(data.countryCode || ""),
+      amount: Number(data.refundedAmount ?? 0),
+      currency: String(data.refundCurrency ?? "EUR"),
+      refundedAt: data.refundedAt ?? new Date().toISOString(),
+    });
+  }
+  return refunded;
 }
 
 // GET /api/orders
@@ -160,11 +171,22 @@ router.get("/", requireAuth, async (req, res) => {
       .where("userId", "==", userId)
       .get();
 
+    let providerNames = new Map<string, string>();
+    try {
+      const providerServices = await getServiceList();
+      providerNames = new Map(providerServices.map((item) => [item.code, item.name]));
+    } catch { /* Le registre local suffit pour les services connus. */ }
+
     const orders = snapshot.docs.map((doc) => {
       const data = doc.data();
+      const localMeta = getServiceMeta(String(data.serviceCode ?? ""));
+      const officialName = providerNames.get(String(data.serviceCode ?? ""));
+      const resolvedMeta = officialName ? resolveServiceMeta(String(data.serviceCode ?? ""), officialName) : localMeta;
       return {
         id: doc.id,
         ...data,
+        serviceName: String(data.serviceName ?? resolvedMeta?.displayName ?? "Service sélectionné"),
+        serviceId: String(data.serviceId ?? resolvedMeta?.serviceId ?? ""),
         price: data.price ? parseFloat(data.price) : null,
       };
     });
@@ -197,6 +219,19 @@ router.post("/", requireAuth, async (req, res) => {
 
   if (!GRIZZLY_COUNTRIES[countryId]) {
     res.status(400).json({ error: `Pays inconnu: ${countryCode}` });
+    return;
+  }
+
+  let serviceMeta = getServiceMeta(serviceCode);
+  try {
+    const providerServices = await getServiceList();
+    const official = providerServices.find((item) => item.code === serviceCode);
+    if (official) serviceMeta = resolveServiceMeta(official.code, official.name) ?? serviceMeta;
+  } catch (error) {
+    console.error("[orders] service name lookup unavailable:", error);
+  }
+  if (!serviceMeta) {
+    res.status(503).json({ error: "Les informations de ce service sont temporairement indisponibles. Réessayez." });
     return;
   }
 
@@ -271,12 +306,14 @@ router.post("/", requireAuth, async (req, res) => {
     } else if (err.message === "no_balance") {
       res.status(503).json({ error: "no_balance" });
     } else {
-      res.status(502).json({ error: "provider_error", details: err.message || "Erreur inconnue du fournisseur" });
+      // Les détails techniques restent dans les journaux serveur, jamais dans la réponse client.
+      res.status(502).json({ error: "provider_error", message: "Le service est temporairement indisponible. Votre solde a été restauré." });
     }
     return;
   }
 
-  const expiresAt = new Date(Date.now() + 20 * 60 * 1000);
+  const createdAt = new Date().toISOString();
+  const activationTiming = getActivationTiming(grizzlyOrder);
   const marginEur: number | null =
     costUsd !== null ? priceEur - costUsd * USD_TO_EUR : null;
 
@@ -285,14 +322,17 @@ router.post("/", requireAuth, async (req, res) => {
     userId,
     countryCode,
     serviceCode,
+    serviceId: serviceMeta.serviceId,
+    serviceName: serviceMeta.displayName,
     phoneNumber: `+${grizzlyOrder.phone}`,
     externalOrderId: String(grizzlyOrder.id),
     status: "active",
     price: priceEur.toFixed(4),
     priceNum: priceEur,
     currency: "EUR",
-    expiresAt: expiresAt.toISOString(),
-    createdAt: new Date().toISOString(),
+    expiresAt: activationTiming.expiresAt,
+    cancelAvailableAt: activationTiming.cancelAvailableAt,
+    createdAt,
   };
 
   if (costUsd !== null && marginEur !== null) {
@@ -312,6 +352,17 @@ router.post("/", requireAuth, async (req, res) => {
     updatedAt: new Date().toISOString(),
   }, { merge: true });
   await createBatch.commit();
+
+  await dispatchDeveloperWebhook(userId, "order.created", {
+    orderId,
+    service: serviceMeta.serviceId,
+    serviceName: serviceMeta.displayName,
+    country: { code: GRIZZLY_COUNTRIES[countryId].iso, name: GRIZZLY_COUNTRIES[countryId].fr },
+    phoneNumber: String(orderData.phoneNumber),
+    price: priceEur,
+    currency: "EUR",
+    expiresAt: activationTiming.expiresAt,
+  });
 
   // Aucun e-mail à cette étape : plusieurs numéros peuvent être essayés
   // avant la réception d'un SMS. L'e-mail partira uniquement avec le code.
@@ -388,10 +439,12 @@ router.get("/:id", requireAuth, async (req, res) => {
           if (latest.smsCode || latest.status === "completed") return;
 
           const nowIso = new Date().toISOString();
-          const serviceLabel = String(order.serviceCode || "votre service").toUpperCase();
+          const serviceLabel = String(order.serviceName || getServiceMeta(String(order.serviceCode || ""))?.displayName || "votre service");
           transaction.update(orderRef, {
             smsCode: result.code,
-            smsText: result.code,
+            smsText: result.text || result.code,
+            smsReceivedAt: nowIso,
+            ...(result.dateTime ? { providerSmsDateTime: result.dateTime } : {}),
             status: "completed",
             smsEmailStatus: "pending",
             updatedAt: nowIso,
@@ -419,19 +472,29 @@ router.get("/:id", requireAuth, async (req, res) => {
 
         if (newlyCompleted) {
           finishOrder(parseInt(order.externalOrderId, 10)).catch(() => {});
+          await dispatchDeveloperWebhook(userId, "sms.received", {
+            orderId,
+            service: String(order.serviceId || order.serviceCode || ""),
+            serviceName: String(order.serviceName || getServiceMeta(String(order.serviceCode || ""))?.displayName || "Service"),
+            countryCode: String(order.countryCode || ""),
+            phoneNumber: String(order.phoneNumber || ""),
+            smsCode: String(result.code),
+            smsText: String(result.text || result.code),
+            receivedAt: nowIso,
+          });
 
           await recordUserCommunication(userId,{channel:"in_app",status:"sent",source:"automatic",
             eventKey:"sms-code-in-app-"+orderId,templateId:"sms_code",subject:"Votre code SMS est arrivé",
-            message:"Code : "+result.code+" · "+String(order.serviceCode||"Service").toUpperCase()+" · "+String(order.phoneNumber||""),
+            message:"Code : "+result.code+" · "+String(order.serviceName || getServiceMeta(String(order.serviceCode || ""))?.displayName || "Service")+" · "+String(order.phoneNumber||""),
             notificationId:notificationRef.id,orderId}).catch(error=>console.error("[orders] SMS in-app history error:",error));
           try{
             const pushResult=await sendUserPush(userId,{title:"Votre code SMS est arrivé",
-              body:"Code : "+result.code+" · "+String(order.serviceCode||"Service").toUpperCase()+" · "+String(order.phoneNumber||""),
+              body:"Code : "+result.code+" · "+String(order.serviceName || getServiceMeta(String(order.serviceCode || ""))?.displayName || "Service")+" · "+String(order.phoneNumber||""),
               url:"/dashboard?order="+encodeURIComponent(orderId),type:"sms_code",tag:"sms-"+orderId,orderId,notificationId:notificationRef.id});
             if(pushResult.successCount>0||pushResult.failureCount>0){
               await recordUserCommunication(userId,{channel:"push",status:pushResult.successCount>0?"sent":"failed",source:"automatic",
                 eventKey:"sms-code-push-"+orderId,templateId:"sms_code",subject:"Votre code SMS est arrivé",
-                message:"Code : "+result.code+" · "+String(order.serviceCode||"Service").toUpperCase()+" · "+String(order.phoneNumber||""),
+                message:"Code : "+result.code+" · "+String(order.serviceName || getServiceMeta(String(order.serviceCode || ""))?.displayName || "Service")+" · "+String(order.phoneNumber||""),
                 notificationId:notificationRef.id,orderId,pushSuccessCount:pushResult.successCount,pushFailureCount:pushResult.failureCount,
                 ...(pushResult.receiptKey?{pushReceiptKey:pushResult.receiptKey}:{})});
             }
@@ -560,14 +623,14 @@ router.post("/:id/cancel", requireAuth, async (req, res) => {
     }
 
     // Contrôle sur createdAt en base, jamais sur une valeur envoyée par le navigateur.
-    const cancellationRemainingMs = getOrderCancellationRemainingMs(order.createdAt);
+    const cancellationRemainingMs = getOrderCancellationRemainingMs(order.createdAt, Date.now(), order.cancelAvailableAt);
     if (cancellationRemainingMs === null) {
       res.status(409).json({ error: "La date de création de cette commande est invalide. Contactez le support ; aucun remboursement n'a été effectué." });
       return;
     }
     if (cancellationRemainingMs > 0) {
       res.status(409).json({
-        error: "L'annulation sera disponible 5 minutes après la création de la commande.",
+        error: "Le délai d’annulation de cette activation n’est pas encore atteint. Réessayez lorsque le compte à rebours sera terminé.",
         retryAfterSeconds: Math.ceil(cancellationRemainingMs / 1000),
       });
       return;

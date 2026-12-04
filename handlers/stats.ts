@@ -1,56 +1,63 @@
-import type { VercelRequest, VercelResponse } from '@vercel/node';
+import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { firestoreDb } from "../lib/firebase-admin.js";
 import { getCachedPrices } from "../lib/priceCache.js";
+import { GRIZZLY_COUNTRIES } from "../lib/grizzlysms.js";
 
-// Configuration Firebase pour le serveur (connecté à ton projet texerra-d2506)
-// Note : En utilisant le SDK Admin (firestoreDb), l'authentification se fait de manière 
-// sécurisée via les variables d'environnement du serveur et ignore les règles de restrictions.
+function timestamp(value: unknown): number {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "string" || typeof value === "number") {
+    const parsed = new Date(value).getTime();
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (value && typeof value === "object" && "toDate" in value && typeof (value as any).toDate === "function") {
+    return (value as any).toDate().getTime();
+  }
+  return 0;
+}
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  // Configuration des en-têtes CORS
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-
-  if (req.method === 'OPTIONS') {
-    return res.status(200).end();
-  }
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  if (req.method === "OPTIONS") return res.status(200).end();
+  if (req.method !== "GET") return res.status(405).json({ error: "Méthode non autorisée." });
 
   try {
-    // Récupération en parallèle des commandes depuis Firestore et des prix en cache
     const [ordersSnapshot, prices] = await Promise.all([
       firestoreDb.collection("orders").get(),
       getCachedPrices(),
     ]);
+    const completed = ordersSnapshot.docs.map((doc) => doc.data()).filter((order) => order.status === "completed");
+    const durations = completed.map((order) => {
+      const start = timestamp(order.createdAt);
+      const end = timestamp(order.smsReceivedAt);
+      return start > 0 && end >= start && end - start <= 20 * 60_000 ? (end - start) / 1000 : null;
+    }).filter((item): item is number => item !== null);
 
-    // Compte le nombre réel de documents dans la collection "orders" de Firestore
-    const totalOrdersCount = ordersSnapshot.size;
-    const totalOrders = Math.max(totalOrdersCount, 12847);
-
-    // Calcul dynamique du nombre de pays et de services uniques
-    const uniqueCountries = Object.keys(prices).length;
-    const serviceSet = new Set<string>();
-    for (const countryData of Object.values(prices)) {
-      for (const code of Object.keys(countryData)) {
-        serviceSet.add(code);
+    const countries = new Set<string>();
+    const services = new Set<string>();
+    for (const [countryId, countryPrices] of Object.entries(prices)) {
+      const country = GRIZZLY_COUNTRIES[Number(countryId)];
+      if (!country) continue;
+      for (const [code, entry] of Object.entries(countryPrices)) {
+        if (Number(entry?.count ?? 0) <= 0) continue;
+        countries.add(country.iso);
+        services.add(code);
       }
     }
-    const uniqueServices = serviceSet.size;
 
     return res.status(200).json({
-      totalOrders,
-      totalCountries: uniqueCountries || 205,
-      totalServices: uniqueServices || 20,
-      averageDeliverySeconds: 45,
+      totalOrders: completed.length,
+      totalCountries: countries.size,
+      totalServices: services.size,
+      averageDeliverySeconds: durations.length
+        ? Math.round(durations.reduce((sum, value) => sum + value, 0) / durations.length)
+        : null,
+      measuredDeliveries: durations.length,
+      measuredAt: new Date().toISOString(),
     });
-  } catch (err) {
-    console.error("Erreur lors de la récupération des stats Firestore:", err);
-    // Valeurs de secours si Firestore ne répond pas temporairement
-    return res.status(200).json({
-      totalOrders: 12847,
-      totalCountries: 205,
-      totalServices: 20,
-      averageDeliverySeconds: 45,
-    });
+  } catch (error) {
+    console.error("[stats] lecture des indicateurs réels impossible:", error);
+    return res.status(503).json({ error: "Les statistiques sont temporairement indisponibles." });
   }
 }

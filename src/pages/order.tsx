@@ -133,6 +133,8 @@ function matchesSearch(text: string, query: string): boolean {
 }
 
 function getCategory(service: Service): CategoryId {
+  const dynamicCategory = String(service.category ?? "").toLowerCase() as CategoryId;
+  if (CATEGORIES.some((category) => category.id === dynamicCategory)) return dynamicCategory;
   return SERVICE_CATEGORY[service.code] ?? "services";
 }
 

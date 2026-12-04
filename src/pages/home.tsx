@@ -10,7 +10,8 @@ import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/
 interface Stats {
   totalOrders: number;
   totalCountries: number;
-  averageDeliverySeconds: number;
+  averageDeliverySeconds: number | null;
+  measuredDeliveries?: number;
 }
 
 interface Service {
@@ -1184,7 +1185,7 @@ function SmsDemo() {
         transition={{ duration: 4.2, repeat: Infinity, ease: "easeInOut", delay: 2.5 }}
         className="absolute bottom-4 -right-4 z-20 bg-white border border-border rounded-2xl px-3.5 py-2.5 shadow-lg text-xs font-semibold whitespace-nowrap"
       >
-        🌍 205+ pays disponibles
+        🌍 Couverture internationale
       </motion.div>
     </div>
   );
@@ -1233,8 +1234,6 @@ export default function Home() {
 
   return (
     <div className="flex flex-col">
-      <LiveTraffic />
-
       {/* ── Hero ── */}
       <section className="relative min-h-[94vh] flex items-center overflow-hidden">
         <div className="absolute inset-0 dot-grid opacity-60" />
@@ -1297,9 +1296,9 @@ export default function Home() {
                 className="flex flex-wrap gap-8 sm:gap-10"
               >
                 {[
-                  { value: stats ? `${stats.totalOrders.toLocaleString()}+` : "712+", label: "Numéros activés" },
-                  { value: stats ? `${stats.totalCountries}+` : "205+", label: "Pays disponibles" },
-                  { value: `${stats?.averageDeliverySeconds ?? 45}s`, label: "Temps d'activation" },
+                  { value: stats?.totalOrders ? `${stats.totalOrders.toLocaleString()}+` : "—", label: "Commandes réussies" },
+                  { value: stats?.totalCountries ? `${stats.totalCountries}+` : "—", label: "Pays disponibles" },
+                  { value: stats?.averageDeliverySeconds != null ? `${stats.averageDeliverySeconds}s` : "—", label: "Délai moyen observé" },
                 ].map(stat => (
                   <div key={stat.label}>
                     <div className="text-2xl font-extrabold gradient-text leading-none mb-1">{stat.value}</div>
@@ -1542,7 +1541,7 @@ export default function Home() {
           <motion.div {...fadeUp(0)} className="text-center mb-14">
             <div className="text-xs uppercase tracking-widest text-primary font-bold mb-3">Simple & rapide</div>
             <h2 className="text-4xl md:text-5xl font-extrabold mb-4 text-foreground">Comment ça marche</h2>
-            <p className="text-muted-foreground text-lg max-w-md mx-auto">Trois étapes. Moins de 60 secondes.</p>
+            <p className="text-muted-foreground text-lg max-w-md mx-auto">Un parcours simple, du choix du service à la réception du message.</p>
           </motion.div>
 
           {/* Nouveau SVG : flux visuel des 3 étapes */}
@@ -1573,8 +1572,8 @@ export default function Home() {
               {
                 step: "03",
                 type: "check" as const,
-                title: "Recevez le code instantanément",
-                desc: "Le code SMS apparaît en temps réel sur votre tableau de bord. Votre numéro est activé.",
+                title: "Suivez la réception du SMS",
+                desc: "Le code et le contenu du message apparaissent sur votre tableau de bord dès leur réception.",
                 accent: "border-emerald-200 hover:border-emerald-300 hover:shadow-md",
                 stepColor: "text-emerald-200",
               },
@@ -1606,7 +1605,7 @@ export default function Home() {
           <motion.div {...fadeUp(0)} className="text-center mb-14">
             <div className="text-xs uppercase tracking-widest text-primary font-bold mb-3">Couverture mondiale</div>
             <h2 className="text-4xl md:text-5xl font-extrabold mb-4 text-foreground">
-              {stats ? `${stats.totalCountries}+` : "205+"} pays disponibles
+              {stats?.totalCountries ? `${stats.totalCountries}+` : "Pays disponibles selon les stocks"}
             </h2>
             <p className="text-muted-foreground text-lg max-w-lg mx-auto">
               Toute l'Afrique, l'Europe, les États-Unis, l'Asie — choisissez le pays qui correspond à vos besoins.
@@ -1684,7 +1683,7 @@ export default function Home() {
             className="grid grid-cols-2 md:grid-cols-4 gap-8"
           >
             {[
-              { icon: Zap, title: "Activation < 60s", desc: "Numéro actif en quelques secondes", cls: "text-amber-600 bg-amber-100" },
+              { icon: Zap, title: "Attribution rapide", desc: "Le numéro apparaît après confirmation de la commande", cls: "text-amber-600 bg-amber-100" },
               { icon: Shield, title: "100% confidentiel", desc: "Aucune donnée personnelle requise", cls: "text-emerald-600 bg-emerald-100" },
               { icon: CheckCircle2, title: "Solde permanent", desc: "Votre crédit ne expire jamais", cls: "text-blue-600 bg-blue-100" },
               { icon: HeadphonesIcon, title: "Support 24/7", desc: "Réponse en moins d'une heure", cls: "text-primary bg-primary/10" },
@@ -1769,11 +1768,11 @@ export default function Home() {
                 },
                 {
                   q: "Combien de temps faut-il pour obtenir un numéro ?",
-                  a: "Moins de 60 secondes. Dès que votre commande est validée, votre numéro est attribué et prêt à recevoir des SMS. En moyenne, nos clients reçoivent leur code de vérification en 45 secondes.",
+                  a: "Le numéro est généralement attribué rapidement. La réception du SMS prend habituellement 2 à 7 minutes et peut parfois aller jusqu’à environ 18 à 19 minutes.",
                 },
                 {
                   q: "Est-ce vraiment un vrai numéro actif ?",
-                  a: "Oui. Texerra SMS vous fournit de vrais numéros actifs dans les pays de votre choix — pas des numéros fictifs. Ils reçoivent des SMS réels et sont acceptés par toutes les grandes plateformes mondiales.",
+                  a: "Texerra attribue de véritables numéros temporaires. Leur acceptation dépend du service tiers : certaines plateformes peuvent refuser les numéros virtuels ou limiter leur utilisation. Aucune compatibilité universelle ne peut être garantie.",
                 },
                 {
                   q: "Quels moyens de paiement acceptez-vous ?",
@@ -1785,7 +1784,7 @@ export default function Home() {
                 },
                 {
                   q: "Est-ce légal d'utiliser des numéros virtuels ?",
-                  a: "Oui. L'utilisation de numéros virtuels pour la vérification de comptes est légale dans la plupart des pays. Nous respectons les conditions des plateformes concernées.",
+                  a: "La légalité dépend du pays et de l’usage. Utilisez Texerra uniquement dans un cadre licite, pour des services que vous êtes autorisé à utiliser et dans le respect des règles des plateformes concernées. Il est interdit de contourner les contrôles de sécurité, d’identité ou d’inscription d’un service tiers.",
                 },
               ].map((item, i) => (
                 <AccordionItem key={i} value={`q${i}`} className="bg-white border border-border rounded-2xl px-1 data-[state=open]:border-primary/30 transition-colors">

@@ -105,7 +105,44 @@ export function getServiceMeta(providerCode: string): ServiceMeta | null {
   return SERVICE_REGISTRY[providerCode] ?? null;
 }
 
-/** Retourne tous les services actifs. */
+function categoryFromOfficialName(value: string): string {
+  const name = value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (/(whatsapp|telegram|wechat|viber|signal|messenger|kakao|line|imo|zalo|discord|qq|skype)/.test(name)) return "messaging";
+  if (/(instagram|facebook|tiktok|snapchat|twitter|linkedin|reddit|pinterest|youtube|twitch|vk)/.test(name)) return "social";
+  if (/(gmail|outlook|hotmail|yahoo mail|protonmail|mail)/.test(name)) return "email";
+  if (/(paypal|binance|coinbase|kucoin|crypto|wallet|bank|momo)/.test(name)) return "finance";
+  if (/(amazon|aliexpress|ebay|etsy|shein|shop|market|flipkart|booking)/.test(name)) return "marketplace";
+  if (/(tinder|bumble|badoo|hinge|grindr|okcupid|lovoo|dating)/.test(name)) return "dating";
+  if (/(spotify|deezer|soundcloud|music)/.test(name)) return "music";
+  if (/(netflix|disney|prime video|hulu|steam|playstation|xbox|gaming)/.test(name)) return "entertainment";
+  return "services";
+}
+
+/** Résout un service fournisseur, y compris les codes absents du registre statique. */
+export function resolveServiceMeta(providerCode: string, officialName: string): ServiceMeta | null {
+  const code = String(providerCode ?? "").trim().toLowerCase();
+  const name = String(officialName ?? "").trim();
+  if (!code || !name) return null;
+  const known = SERVICE_REGISTRY[code];
+  if (known) return { ...known, officialName: name, lastVerifiedAt: new Date().toISOString() };
+  const slug = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "service";
+  return {
+    serviceId: `${slug}-${code}`,
+    provider: "grizzlysms",
+    providerCode: code,
+    officialName: name,
+    displayName: name,
+    iconType: "none",
+    iconKey: null,
+    category: categoryFromOfficialName(name),
+    popularRank: null,
+    enabled: true,
+    lastVerifiedAt: new Date().toISOString(),
+  };
+}
+
+/** Retourne tous les services actifs du registre éditorial historique. */
 export function getEnabledServices(): ServiceMeta[] {
   return Object.values(SERVICE_REGISTRY).filter((s) => s.enabled);
 }
