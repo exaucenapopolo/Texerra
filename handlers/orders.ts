@@ -108,7 +108,10 @@ export async function atomicRefundOrder(
     const orderData = orderDoc.data();
     if (!orderData || orderData.userId !== userId ||
         (orderData.status !== "active" && orderData.status !== "pending_payment") ||
-        orderData.refundedAt || orderData.refundedAmount !== undefined) return false;
+        orderData.smsCode || orderData.refundedAt || orderData.refundedAmount !== undefined) return false;
+
+    const externalOrderId = Number(orderData.externalOrderId);
+    if (!Number.isSafeInteger(externalOrderId) || externalOrderId <= 0) return false;
 
     const refundDoc = await transaction.get(refundRef);
     if (refundDoc.exists) return false;

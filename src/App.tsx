@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Switch, Route, useLocation, Router as WouterRouter, Redirect, Link } from "wouter";
 import { QueryClient, QueryClientProvider, dehydrate, hydrate } from "@tanstack/react-query";
 import { isPublicCacheableQuery, PUBLIC_QUERY_CACHE_KEY, PUBLIC_QUERY_CACHE_MAX_AGE } from "./lib/offline-persistence";
@@ -806,12 +806,15 @@ function AffiliateAdminRoute({ component: Component }: { component: React.Compon
 }
 
 function AppRoutes() {
-  const [location, setLocation] = useLocation();
-  const restoredRef = useRef(false);
-  const skipCleanupSaveRef = useRef(false);
+  const [location] = useLocation();
 
-  // Mémorise la dernière page de l'espace utilisateur et sa position.
-  // Les pages sensibles (connexion, administration, paiement externe) sont exclues.
+  // Supprime l'ancien chemin de reprise : il ne doit jamais remplacer
+  // une URL explicitement ouverte depuis un lien, une notification ou un partage.
+  useEffect(() => {
+    try { localStorage.removeItem("texerra:last-navigation:v1"); } catch {}
+  }, []);
+
+  // On conserve uniquement les positions de défilement par page.
   useEffect(() => {
     const allowed = (path: string) =>
       path.startsWith("/") &&
@@ -819,20 +822,6 @@ function AppRoutes() {
       !path.startsWith("/commercial") &&
       path !== "/sign-in" &&
       path !== "/sign-up";
-    if (!restoredRef.current) {
-      restoredRef.current = true;
-      try {
-        const saved = JSON.parse(localStorage.getItem("texerra:last-navigation:v1") || "null") as
-          { path?: string; scrollY?: number; updatedAt?: number } | null;
-        const currentPath = window.location.pathname;
-        const hasReturnParams = window.location.search.length > 0;
-        if (saved?.path && allowed(saved.path) && saved.path !== currentPath && !hasReturnParams &&
-            currentPath !== "/sign-in" && currentPath !== "/sign-up") {
-          skipCleanupSaveRef.current = true;
-          setLocation(saved.path);
-        }
-      } catch {}
-    }
     if (!allowed(location)) {
       window.scrollTo(0, 0);
       return;
@@ -850,9 +839,6 @@ function AppRoutes() {
         positions[location] = window.scrollY;
         const entries = Object.entries(positions).slice(-20);
         localStorage.setItem("texerra:scroll-positions:v1", JSON.stringify(Object.fromEntries(entries)));
-        localStorage.setItem("texerra:last-navigation:v1", JSON.stringify({
-          path: location, scrollY: window.scrollY, updatedAt: Date.now(),
-        }));
       } catch {}
     };
     let saveFrame = 0;
@@ -871,12 +857,11 @@ function AppRoutes() {
     return () => {
       window.cancelAnimationFrame(restoreFrame);
       if (saveFrame) window.cancelAnimationFrame(saveFrame);
-      if (skipCleanupSaveRef.current) skipCleanupSaveRef.current = false;
-      else save();
+      save();
       window.removeEventListener("scroll", scheduleSave);
       window.removeEventListener("pagehide", save);
     };
-  }, [location, setLocation]);
+  }, [location]);
 
   // ➕ NOUVEAU : capture le ?ref= et déclenche le claim après auth
   useAffiliateCapture();
