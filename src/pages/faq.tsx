@@ -487,7 +487,7 @@ const SECTIONS: FaqSection[] = [
       },
       {
         q: "Combien de temps le numéro reste-t-il actif ?",
-        a: "Le numéro reste actif pendant 20 minutes à compter de l'achat. Si aucun SMS n'est reçu dans ce délai, la commande expire automatiquement et votre solde est intégralement remboursé. Vous pouvez aussi cliquer sur « Annuler » à tout moment pour recevoir le remboursement immédiatement.",
+        a: "Le numéro reste actif pendant 20 minutes à compter de l'achat. Si aucun SMS n'est reçu dans ce délai, la commande expire automatiquement et votre solde est intégralement remboursé. Vous pouvez aussi demander une annulation manuelle à partir de 5 minutes après l'achat. Texerra contacte d'abord le fournisseur et recrédite votre solde uniquement après confirmation de l'annulation.",
       },
       {
         q: "Peut-on passer des appels ou envoyer des SMS avec ces numéros ?",
@@ -524,7 +524,7 @@ const SECTIONS: FaqSection[] = [
       },
       {
         q: "Que se passe-t-il si je ne reçois pas le SMS ?",
-        a: "Si le SMS n'est pas reçu pendant la durée de validité du numéro (20 minutes), la commande expire automatiquement et le montant est remboursé sur votre solde Texerra. Vous pouvez aussi annuler manuellement via le bouton « Annuler » dans votre tableau de bord, le remboursement est immédiat.",
+        a: "Si le SMS n'est pas reçu pendant la durée de validité du numéro (20 minutes), la commande expire automatiquement et le montant est remboursé sur votre solde Texerra. Vous pouvez aussi annuler manuellement depuis le tableau de bord à partir de 5 minutes après l'achat. Le remboursement est effectué après confirmation de l'annulation par le fournisseur.",
       },
       {
         q: "Certains services sont-ils plus difficiles que d'autres ?",
@@ -588,7 +588,7 @@ const SECTIONS: FaqSection[] = [
       },
       {
         q: "Comment fonctionne le remboursement automatique ?",
-        a: "Dès qu'une commande expire sans SMS reçu, ou si vous cliquez sur « Annuler », le montant de la commande est immédiatement remboursé sur votre solde Texerra. Ce remboursement est automatique, instantané et ne nécessite aucune démarche de votre part.",
+        a: "Dès qu'une commande expire sans SMS reçu, le montant est remboursé sur votre solde Texerra après confirmation de la libération du numéro par le fournisseur. Pour une annulation manuelle, le bouton devient disponible 5 minutes après l'achat ; le recrédit intervient uniquement après confirmation du fournisseur.",
       },
       {
         q: "Puis-je obtenir un remboursement vers mon compte bancaire ou mobile money ?",
