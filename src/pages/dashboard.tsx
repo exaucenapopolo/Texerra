@@ -18,6 +18,7 @@ import { CURRENCIES, getCurrency } from "../lib/currencies";
 import { isWebPushConfigured, requestTexerraPush, disableTexerraPush } from "../lib/push-notifications";
 import ApiKeyManager from "../components/api-key-manager";
 import { svcIconUrl as officialServiceIconUrl } from "../lib/serviceIcons";
+import { getOrderCancellationRemainingMs } from "../../lib/order-cancellation.js";
 
 /* ────────────────────────────────────────────────────────────────── */
 /* Palette stricte                                                    */
@@ -830,6 +831,10 @@ function ActiveOrderCard({ orderId, currency }: { orderId: string; currency?: st
   const queryClient = useQueryClient();
   const [copied, setCopied] = useState<string>("");
   const [remaining, setRemaining] = useState<string | null>(null);
+  const [canCancelOrder, setCanCancelOrder] = useState(false);
+  const [cancelCountdown, setCancelCountdown] = useState<string | null>(null);
+  const [cancellingOrder, setCancellingOrder] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const { data: order } = useQuery<Order>({
     queryKey: [`/api/orders/${orderId}`],
     queryFn: async () => {
@@ -862,6 +867,36 @@ function ActiveOrderCard({ orderId, currency }: { orderId: string; currency?: st
     return () => clearInterval(timer);
   }, [order?.expiresAt, order?.status]);
 
+  // Le bouton reste absent pendant les 5 premières minutes.
+  // Le serveur vérifie de nouveau le même délai avant tout appel fournisseur.
+  useEffect(() => {
+    if (!order?.createdAt || order.status !== "active") {
+      setCanCancelOrder(false);
+      setCancelCountdown(null);
+      return;
+    }
+
+    const updateCancellationClock = () => {
+      const waitMs = getOrderCancellationRemainingMs(order.createdAt);
+      if (waitMs === null) {
+        setCanCancelOrder(false);
+        setCancelCountdown(null);
+      } else if (waitMs <= 0) {
+        setCanCancelOrder(true);
+        setCancelCountdown(null);
+      } else {
+        setCanCancelOrder(false);
+        const minutes = Math.floor(waitMs / 60000);
+        const seconds = Math.floor((waitMs % 60000) / 1000);
+        setCancelCountdown(String(minutes) + "m " + String(seconds).padStart(2, "0") + "s");
+      }
+    };
+
+    updateCancellationClock();
+    const timer = setInterval(updateCancellationClock, 1000);
+    return () => clearInterval(timer);
+  }, [order?.createdAt, order?.status]);
+
   if (!order) {
     return (
       <div className="bg-white rounded-2xl p-5 shadow-sm" style={{ border: `1px solid ${BRAND.border}` }}>
@@ -890,6 +925,40 @@ function ActiveOrderCard({ orderId, currency }: { orderId: string; currency?: st
     navigator.clipboard.writeText(text);
     setCopied(key);
     setTimeout(() => setCopied(""), 2000);
+  };
+
+  const handleCancelOrder = async () => {
+    if (!order || order.status !== "active" || !canCancelOrder || cancellingOrder) return;
+    if (!window.confirm("Confirmer l'annulation ? Texerra demandera d'abord au fournisseur de libérer le numéro. Votre solde ne sera recrédité qu'après confirmation.")) return;
+
+    setCancellingOrder(true);
+    setCancelError(null);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) throw new Error("Votre session a expiré. Reconnectez-vous puis réessayez.");
+
+      const response = await fetch("/api/orders/" + encodeURIComponent(orderId) + "/cancel", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Impossible d'annuler cette commande pour le moment.");
+
+      queryClient.setQueryData(["/api/orders/" + orderId], data);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["/api/orders/" + orderId] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/orders"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/me"] }),
+      ]);
+    } catch (error) {
+      setCancelError(error instanceof Error ? error.message : "Une erreur est survenue pendant l'annulation.");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["/api/orders/" + orderId] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/me"] }),
+      ]);
+    } finally {
+      setCancellingOrder(false);
+    }
   };
 
   return (
@@ -980,6 +1049,38 @@ function ActiveOrderCard({ orderId, currency }: { orderId: string; currency?: st
             <span>Expire dans</span>
             <span className="font-mono font-bold text-gray-700 bg-gray-50 px-2 py-0.5 rounded">{remaining}</span>
           </div>
+        )}
+
+        {cancelCountdown && order.status === "active" && (
+          <div className="mt-3 flex items-center gap-2 text-xs font-medium text-gray-500">
+            <Clock className="w-3.5 h-3.5" />
+            <span>Annulation disponible dans</span>
+            <span className="rounded bg-gray-50 px-2 py-0.5 font-mono font-bold text-gray-700">{cancelCountdown}</span>
+          </div>
+        )}
+
+        {canCancelOrder && order.status === "active" && (
+          <div className="mt-3 space-y-2">
+            <button
+              type="button"
+              onClick={handleCancelOrder}
+              disabled={cancellingOrder}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold text-white transition-all disabled:cursor-not-allowed disabled:opacity-60"
+              style={{ background: BRAND.danger }}
+            >
+              {cancellingOrder ? <Loader2 className="h-4 w-4 animate-spin" /> : <XCircle className="h-4 w-4" />}
+              {cancellingOrder ? "Vérification chez le fournisseur…" : "Annuler et rembourser"}
+            </button>
+            <p className="text-[11px] leading-relaxed text-gray-500">
+              Le solde est recrédité uniquement après confirmation de l'annulation par le fournisseur.
+            </p>
+          </div>
+        )}
+
+        {cancelError && (
+          <p role="alert" className="mt-3 rounded-lg px-3 py-2 text-xs leading-relaxed" style={{ background: BRAND.dangerSoft, color: BRAND.danger }}>
+            {cancelError}
+          </p>
         )}
       </div>
     </motion.div>
