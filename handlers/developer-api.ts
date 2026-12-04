@@ -639,6 +639,9 @@ async function refreshApiOrder(orderId: string, userId: string): Promise<Record<
       const newStatus = isExpired ? "expired" : "cancelled";
       const refunded = await atomicRefundOrder(orderId, userId, newStatus, true);
       if (refunded) return { ...order, status: newStatus, updatedAt: new Date().toISOString() };
+      // If another request changed the order concurrently, read only on this conflict path.
+      const latest = await orderRef.get();
+      return latest.exists ? latest.data() ?? order : null;
     }
   } else if (isExpired) {
     // Le remboursement reste conditionné à la confirmation de libération du numéro.
@@ -648,6 +651,8 @@ async function refreshApiOrder(orderId: string, userId: string): Promise<Record<
       if (refund > 0) {
         const refunded = await atomicRefundOrder(orderId, userId, "expired", true);
         if (refunded) return { ...order, status: "expired", updatedAt: new Date().toISOString() };
+        const latest = await orderRef.get();
+        return latest.exists ? latest.data() ?? order : null;
       }
     } catch (error) {
       console.error("[developer-api] expired number cancellation not confirmed; refund withheld:", error);
