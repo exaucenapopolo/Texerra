@@ -1602,7 +1602,8 @@ router.post("/notifications",requireAdmin,async(req:Request,res:Response)=>{
 /* Marque uniquement les profils réellement exportés. */
 router.post("/users/export/mark", requireAdmin, async (req: Request, res: Response) => {
   try {
-    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map((id: unknown) => String(id)).filter(Boolean))].slice(0, 200);
+    const rawIds: unknown[] = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const ids: string[] = Array.from(new Set(rawIds.map((id) => String(id).trim()).filter((id): id is string => Boolean(id)))).slice(0, 200);
     if (!ids.length) { res.status(400).json({ error: "Aucun utilisateur sélectionné." }); return; }
     const now = new Date().toISOString();
     const batch = firestoreDb.batch();
