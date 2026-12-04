@@ -369,7 +369,7 @@ router.post("/", requireAuth, async (req, res) => {
   res.status(201).json({
     ...orderData,
     price: priceEur,
-    expiresAt,
+    expiresAt: activationTiming.expiresAt,
   });
 });
 
@@ -428,6 +428,7 @@ router.get("/:id", requireAuth, async (req, res) => {
         const userRef = firestoreDb.collection("users").doc(userId);
         const notificationRef = userRef.collection("notifications").doc(`sms-${orderId}`);
         let newlyCompleted = false;
+        const nowIso = new Date().toISOString();
 
         // La transaction garantit qu'un code, une notification et les compteurs
         // ne sont enregistrés qu'une seule fois, même si plusieurs appels arrivent ensemble.
@@ -438,7 +439,6 @@ router.get("/:id", requireAuth, async (req, res) => {
           const latest = latestSnap.data() as any;
           if (latest.smsCode || latest.status === "completed") return;
 
-          const nowIso = new Date().toISOString();
           const serviceLabel = String(order.serviceName || getServiceMeta(String(order.serviceCode || ""))?.displayName || "votre service");
           transaction.update(orderRef, {
             smsCode: result.code,

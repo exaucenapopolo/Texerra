@@ -23,8 +23,12 @@ export async function getProviderBackedServiceCatalog(countryId?: number): Promi
     }),
   ]);
 
-  const providerNames = new Map(providerServices.map((item) => [item.code, item.name]));
-  const codes = new Set<string>(providerServices.map((item) => item.code));
+  const providerNames = new Map<string, string>();
+  const codes = new Set<string>();
+  for (const item of providerServices) {
+    providerNames.set(String(item.code), String(item.name));
+    codes.add(String(item.code));
+  }
   for (const code of Object.keys(SERVICE_REGISTRY)) codes.add(code);
   for (const countryData of Object.values(prices)) {
     for (const code of Object.keys(countryData)) codes.add(code);

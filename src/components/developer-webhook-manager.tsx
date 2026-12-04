@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Copy, Loader2, RefreshCw, ShieldCheck, Trash2, Webhook } from "lucide-react";
-import { useAuth } from "../lib/auth-context";
+import { useAuth } from "../lib/auth-context.js";
 
 type EventName = "order.created" | "sms.received" | "order.refunded" | "order.expired";
 type Delivery = { id: string; event: string; status: string; httpStatus?: number | null; createdAt?: string | null };

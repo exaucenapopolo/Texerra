@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { FieldPath, FieldValue } from "firebase-admin/firestore";
+import { FieldPath, FieldValue, type QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { firestoreDb } from "../lib/firebase-admin.js";
 import { checkOrder, cancelOrder, finishOrder, GRIZZLY_COUNTRIES } from "../lib/grizzlysms.js";
 import { dispatchDeveloperWebhook } from "../lib/developer-webhooks.js";
@@ -45,6 +45,7 @@ router.post("/scheduled/order-poll", async (req: Request, res: Response) => {
         const userRef = firestoreDb.collection("users").doc(userId);
         const notificationRef = userRef.collection("notifications").doc("sms-" + orderId);
         let newlyCompleted = false;
+        const nowIso = new Date().toISOString();
 
         await firestoreDb.runTransaction(async (transaction) => {
           newlyCompleted = false;
@@ -53,7 +54,6 @@ router.post("/scheduled/order-poll", async (req: Request, res: Response) => {
           const current = currentSnap.data() as any;
           if (current.smsCode || current.status === "completed") return;
 
-          const nowIso = new Date().toISOString();
           transaction.update(orderRef, {
             smsCode: String(result.code),
             smsText: String(result.text || result.code),
@@ -274,7 +274,7 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
   let skippedCount = 0;
   let errorCount = 0;
 
-  const processUser = async (userDoc: any) => {
+  const processUser = async (userDoc: QueryDocumentSnapshot) => {
     const user = userDoc.data();
     if (user.notificationPreferences?.retentionEnabled === false) { skippedCount++; return; }
 

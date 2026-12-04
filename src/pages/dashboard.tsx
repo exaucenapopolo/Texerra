@@ -17,7 +17,7 @@ import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query";
 import { CURRENCIES, getCurrency } from "../lib/currencies";
 import { isWebPushConfigured, requestTexerraPush, disableTexerraPush } from "../lib/push-notifications";
 import ApiKeyManager from "../components/api-key-manager";
-import DeveloperWebhookManager from "../components/developer-webhook-manager";
+import DeveloperWebhookManager from "../components/developer-webhook-manager.js";
 import { svcIconUrl as officialServiceIconUrl } from "../lib/serviceIcons";
 import { getOrderCancellationRemainingMs } from "../../lib/order-cancellation.js";
 
