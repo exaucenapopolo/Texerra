@@ -842,7 +842,7 @@ router.get("/service-performance", requireAdmin, async (req: Request, res: Respo
     });
   } catch (err) {
     console.error("Admin service performance error:", err);
-    res.status(500).json({ error: "Impossible de calculer les indicateurs de réussite.", details: err instanceof Error ? err.message : String(err) });
+    res.status(500).json({ error: "Impossible de calculer les indicateurs de réussite. Réessayez plus tard." });
   }
 });
 
@@ -1287,7 +1287,7 @@ router.get("/users", requireAdmin, async (req: Request, res: Response) => {
     res.json({ users: pageUsers, total: filter === "all" ? total : enriched.length, page, pageSize, searchMode: !!search });
   } catch (err) {
     console.error("Admin users error:", err);
-    res.status(500).json({ error: "Erreur lors de la récupération des utilisateurs", details: String(err) });
+    res.status(500).json({ error: "Erreur lors de la récupération des utilisateurs. Réessayez plus tard." });
   }
 });
 
@@ -1522,7 +1522,7 @@ router.post("/contact/email", requireAdmin, async (req: Request, res: Response) 
     res.json({ ok: true, id: sent.id ?? null, message: "E-mail envoyé avec succès." });
   } catch (err) {
     console.error("Admin email send error:", err);
-    res.status(502).json({ error: err instanceof Error ? err.message : "Échec de l'envoi de l'e-mail." });
+    res.status(502).json({ error: "Échec de l'envoi de l'e-mail. Vérifiez l’adresse et réessayez." });
   }
 });
 
@@ -1557,7 +1557,7 @@ router.post("/contact/push",requireAdmin,async(req:Request,res:Response)=>{
   res.json({ok:true,successCount:sent.successCount,failureCount:sent.failureCount,inAppCreated:true,
     pushAcceptedByFirebase:sent.successCount>0,
     message:sent.successCount>0?"Notification enregistrée et push accepté.":"Notification enregistrée dans l’application ; aucun appareil n’a accepté le push."});
- }catch(err){console.error("Admin push send error:",err);res.status(500).json({error:err instanceof Error?err.message:"Échec de l’enregistrement de la notification."});}
+ }catch(err){console.error("Admin push send error:",err);res.status(500).json({error:"Échec de l’enregistrement de la notification. Réessayez plus tard."});}
 });
 
 /* Journalise une prise de contact WhatsApp (ou une tentative manuelle). */
@@ -1698,7 +1698,7 @@ router.get("/export/full", requireAdmin, async (req: Request, res: Response) => 
     return;
   } catch (err) {
     console.error("Full admin export error:", err);
-    res.status(500).json({ error: "Erreur pendant l'export complet", details: String(err) });
+    res.status(500).json({ error: "Erreur pendant l'export complet. Réessayez plus tard." });
   }
 });
 
@@ -1807,7 +1807,7 @@ router.get("/orders/export", requireAdmin, async (req: Request, res: Response) =
   } catch (err) {
     console.error("Export orders error:", err);
     if (!res.headersSent) {
-      res.status(500).json({ error: "Erreur lors de l'export", details: String(err) });
+      res.status(500).json({ error: "Erreur lors de l'export. Réessayez plus tard." });
     } else res.end();
   }
 });
@@ -1909,7 +1909,7 @@ router.get("/topups/export", requireAdmin, async (req: Request, res: Response) =
   } catch (err) {
     console.error("Export topups error:", err);
     if (!res.headersSent) {
-      res.status(500).json({ error: "Erreur lors de l'export", details: String(err) });
+      res.status(500).json({ error: "Erreur lors de l'export. Réessayez plus tard." });
     } else res.end();
   }
 });
@@ -2014,7 +2014,7 @@ router.get("/users/export", requireAdmin, async (req: Request, res: Response) =>
   } catch (err) {
     console.error("Export users error:", err);
     if (!res.headersSent) {
-      res.status(500).json({ error: "Erreur lors de l'export", details: String(err) });
+      res.status(500).json({ error: "Erreur lors de l'export. Réessayez plus tard." });
     } else res.end();
   }
 });

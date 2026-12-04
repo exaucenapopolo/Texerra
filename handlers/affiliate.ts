@@ -797,7 +797,7 @@ router.post("/admin/partner-applications/:id/resend", requireAffiliateAdmin, asy
     res.status(200).json({ ok: true, emailSent: true });
   } catch (err) {
     console.error("[affiliate/admin/partner-applications resend] error:", err);
-    res.status(500).json({ error: err instanceof Error ? err.message : "Échec de l'envoi du courriel." });
+    res.status(500).json({ error: "Échec de l'envoi du courriel. Vérifiez l’adresse et réessayez." });
   }
 });
 
@@ -1045,7 +1045,7 @@ router.post("/admin/contact", requireAffiliateAdmin, async (req: Request, res: R
     res.json({ ok: true, id: sent.id ?? null, message: "E-mail envoyé avec succès." });
   } catch (err) {
     console.error("[affiliate/admin/contact] error:", err);
-    res.status(502).json({ error: err instanceof Error ? err.message : "Échec de l'envoi du message." });
+    res.status(502).json({ error: "Échec de l'envoi du message. Vérifiez les informations et réessayez." });
   }
 });
 
