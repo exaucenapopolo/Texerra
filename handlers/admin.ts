@@ -2358,11 +2358,78 @@ router.get("/notifications/logs",requireAdmin,async(req:Request,res:Response)=>{
    subject:item.subject??"",message:item.message??"",recipient:item.recipient??"",recipientName:item.recipientName??"",
    createdAt:item.createdAt??null,notificationId:item.notificationId??null,pushSuccessCount:Number(item.pushSuccessCount??0),
    pushFailureCount:Number(item.pushFailureCount??0),pushReceivedAt:item.pushReceivedAt??null,pushOpenedAt:item.pushOpenedAt??null,
-   inAppReadAt:item.inAppReadAt??null,resendId:item.resendId??null,
+   inAppReadAt:item.inAppReadAt??null,resendId:item.resendId??null,deliveryReason:item.deliveryReason??null,
   };});
   const last=docs[docs.length-1],nextCursor=hasMore&&last?Buffer.from(JSON.stringify({createdAt:last.data().createdAt,id:last.id})).toString("base64url"):null;
   res.json({date,logs,hasMore,nextCursor,pageSize});
  }catch(error){console.error("Admin notification logs error:",error);res.status(500).json({error:"Impossible de récupérer le journal."});}
+});
+
+
+/* Comptes ayant explicitement activé les notifications push et appareils enregistrés. */
+router.get("/notifications/subscribers", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const pageSize = Math.min(Math.max(Number(req.query.limit ?? 25) || 25, 5), 100);
+    const usersRef = firestoreDb.collection("users");
+    let query: FirebaseFirestore.Query = usersRef
+      .where("notificationPreferences.pushEnabled", "==", true)
+      .orderBy(FieldPath.documentId())
+      .limit(pageSize + 1);
+
+    const cursorRaw = String(req.query.cursor ?? "");
+    if (cursorRaw) {
+      let cursorId = "";
+      try { cursorId = Buffer.from(cursorRaw, "base64url").toString("utf8"); }
+      catch { res.status(400).json({ error: "Curseur invalide." }); return; }
+      if (!cursorId || cursorId.length > 180) {
+        res.status(400).json({ error: "Curseur invalide." });
+        return;
+      }
+      const cursorDoc = await usersRef.doc(cursorId).get();
+      if (cursorDoc.exists) query = query.startAfter(cursorDoc);
+    }
+
+    const [countSnap, pageSnap] = await Promise.all([
+      usersRef.where("notificationPreferences.pushEnabled", "==", true).count().get(),
+      query.get(),
+    ]);
+    const hasMore = pageSnap.docs.length > pageSize;
+    const docs = pageSnap.docs.slice(0, pageSize);
+    const subscribers = await Promise.all(docs.map(async (doc) => {
+      const data = doc.data();
+      const tokenSnap = await doc.ref.collection("pushTokens").get();
+      const devices = tokenSnap.docs.filter((tokenDoc) => String(tokenDoc.data()?.token ?? "").length > 20);
+      const platforms = [...new Set(devices.map((tokenDoc) => String(tokenDoc.data()?.platform ?? "web")))];
+      const deviceDates = devices
+        .map((tokenDoc) => getCreatedAtIso(tokenDoc.data()?.updatedAt ?? tokenDoc.data()?.createdAt))
+        .filter((value) => value !== new Date(0).toISOString())
+        .sort();
+      return {
+        id: doc.id,
+        name: String(data.name ?? ""),
+        email: String(data.email ?? ""),
+        createdAt: data.createdAt ? getCreatedAtIso(data.createdAt) : null,
+        lastDeviceAt: deviceDates[deviceDates.length - 1] ?? data.lastPushTokenAt ?? null,
+        devicesCount: devices.length,
+        platforms,
+        canReceive: devices.length > 0,
+      };
+    }));
+    const last = docs[docs.length - 1];
+    const nextCursor = hasMore && last
+      ? Buffer.from(last.id, "utf8").toString("base64url")
+      : null;
+    res.json({
+      totalEnabled: countSnap.data().count,
+      subscribers,
+      hasMore,
+      nextCursor,
+      pageSize,
+    });
+  } catch (error) {
+    console.error("Admin notification subscribers error:", error);
+    res.status(500).json({ error: "Impossible de récupérer les abonnés aux notifications push." });
+  }
 });
 
 export default router;
