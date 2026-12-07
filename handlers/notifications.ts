@@ -392,6 +392,10 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
   const userDocs = pageSnapshot.docs.slice(0, 150);
   const hasMoreUsers = pageSnapshot.docs.length > 150;
   const prices = await pricesPromise;
+  if (!prices) {
+    res.status(503).json({ ok: false, date: today, error: "Le catalogue de prix est indisponible. Le lot sera retenté au prochain passage." });
+    return;
+  }
 
   let inAppCreated = 0;
   let pushAcceptedDevices = 0;
@@ -405,7 +409,6 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
     const user = userDoc.data();
     if (user.notificationPreferences?.retentionEnabled === false) { skippedCount++; return; }
     if (wasRetentionSentToday(user, today)) { skippedCount++; return; }
-    if (!prices) { skippedCount++; return; }
 
     let orderHistory: any[] = [];
     try {
