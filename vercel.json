@@ -21,7 +21,7 @@
       "requestMethod": "POST"
     },
     "daily-user-retention": {
-      "schedule": "0 9 * * *",
+      "schedule": "*/15 * * * *",
       "path": "/api/notifications/scheduled/retention",
       "timezone": "Africa/Douala",
       "requestMethod": "POST"
