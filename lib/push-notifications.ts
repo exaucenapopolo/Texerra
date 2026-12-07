@@ -4,13 +4,14 @@ import { firestoreDb, getAdminMessaging } from "./firebase-admin.js";
 import { notificationDateKey, pushReceiptDocumentId } from "./user-communication-history.js";
 export { pushReceiptDocumentId } from "./user-communication-history.js";
 export interface UserPushPayload {title:string;body:string;url?:string;type?:string;tag?:string;orderId?:string;notificationId?:string;}
-export interface UserPushResult {successCount:number;failureCount:number;receiptKey?:string;}
+export interface UserPushResult {successCount:number;failureCount:number;receiptKey?:string;reason?:"user_missing"|"push_disabled"|"no_registered_device"|"all_devices_rejected";}
 /** Envoie uniquement aux appareils explicitement enregistrés et autorisés. */
 export async function sendUserPush(userId:string,payload:UserPushPayload):Promise<UserPushResult>{
  const userRef=firestoreDb.collection("users").doc(userId),userSnap=await userRef.get();
- if(!userSnap.exists||userSnap.data()?.notificationPreferences?.pushEnabled!==true)return{successCount:0,failureCount:0};
+ if(!userSnap.exists)return{successCount:0,failureCount:0,reason:"user_missing"};
+ if(userSnap.data()?.notificationPreferences?.pushEnabled!==true)return{successCount:0,failureCount:0,reason:"push_disabled"};
  const tokenSnap=await userRef.collection("pushTokens").get(),tokenDocs=tokenSnap.docs.filter(doc=>String(doc.data()?.token??"").length>20);
- if(!tokenDocs.length)return{successCount:0,failureCount:0};
+ if(!tokenDocs.length)return{successCount:0,failureCount:0,reason:"no_registered_device"};
  const receiptKey=randomBytes(24).toString("hex"),receiptRef=firestoreDb.collection("admin_push_receipts").doc(pushReceiptDocumentId(receiptKey));
  const now=new Date();
  await receiptRef.set({dateKey:notificationDateKey(now),notificationId:payload.notificationId??null,createdAt:now.toISOString(),
@@ -34,7 +35,7 @@ export async function sendUserPush(userId:string,payload:UserPushPayload):Promis
    if(stale.length){const batch=firestoreDb.batch();stale.forEach(doc=>batch.delete(doc.ref));await batch.commit();}
   }
  }catch(error){await receiptRef.delete().catch(()=>{});throw error;}
- if(!successCount){await receiptRef.delete().catch(()=>{});return{successCount,failureCount};}
+ if(!successCount){await receiptRef.delete().catch(()=>{});return{successCount,failureCount,reason:"all_devices_rejected"};}
  return{successCount,failureCount,receiptKey};
 }
 export function pushTokenDocumentId(token:string):string{return createHash("sha256").update(token).digest("hex");}
