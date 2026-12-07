@@ -718,3 +718,49 @@ async function _send(to: string, subject: string, html: string, text: string): P
     return false;
   }
 }
+
+// ─── Campagne de rétention (secours lorsque le push n'est pas accepté) ────────
+
+export async function sendRetentionEmail(opts: {
+  to: string;
+  name: string;
+  campaignTitle: string;
+  message: string;
+  offer?: { serviceName: string; serviceCode: string; countryCode: string; countryName: string; price: number } | null;
+}): Promise<boolean> {
+  if (!process.env.RESEND_API_KEY) {
+    logger.warn("RESEND_API_KEY not set; retention fallback email skipped");
+    return false;
+  }
+  const first = escapeHtml((opts.name || "Bonjour").trim().split(/\\s+/)[0]);
+  const campaignTitle = escapeHtml(opts.campaignTitle || "Une option à découvrir sur Texerra");
+  const campaignMessage = escapeHtml(opts.message || "Découvrez les numéros et services actuellement disponibles dans le catalogue Texerra.");
+  let offerBlock = "";
+  let subject = "Une suggestion personnalisée pour votre prochain numéro — Texerra SMS";
+  let plainOffer = "";
+  if (opts.offer) {
+    const service = escapeHtml(opts.offer.serviceName);
+    const country = countryDetails(opts.offer.countryCode);
+    const countryName = escapeHtml(opts.offer.countryName || country.name);
+    const price = fmtEur(opts.offer.price);
+    subject = "À découvrir sur Texerra : " + opts.offer.serviceName + " · " + (opts.offer.countryName || country.name);
+    offerBlock = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0;border:1px solid #f4c7a8;background:#fff8f2;border-collapse:collapse;">
+      <tr><td style="padding:15px 18px;border-bottom:1px solid #f4dfd0;font-size:11px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;color:#9a481e;">Une combinaison à explorer</td></tr>
+      <tr><td style="padding:18px;"><p style="margin:0 0 7px;font-size:19px;font-weight:800;color:#222;">${service}</p>
+      <p style="margin:0 0 14px;font-size:14px;color:#5e6268;">${escapeHtml(country.flag)} ${countryName}</p>
+      <p style="margin:0;font-size:13px;color:#6b7280;">Tarif affiché au moment de la sélection</p>
+      <p style="margin:3px 0 0;font-size:25px;font-weight:900;color:#b94e0c;">${price}</p></td></tr>
+    </table>`;
+    plainOffer = "\\nService : " + opts.offer.serviceName + "\\nPays : " + (opts.offer.countryName || country.name) + "\\nTarif indicatif au moment de la sélection : " + price + "\\n";
+  }
+  const body = [
+    h1("Une idée pour votre prochain numéro, " + first + "."),
+    p(campaignMessage),
+    offerBlock,
+    p("Cette proposition est une piste, pas une commande automatique. Les disponibilités et les tarifs peuvent évoluer : vérifiez les informations affichées dans le catalogue avant de confirmer."),
+    p("Que votre besoin soit personnel ou lié à une activité professionnelle, vous restez libre de choisir le service et le pays qui correspondent à votre situation."),
+    '<div style="margin-top:8px;">' + btn("Explorer les numéros disponibles →", SITE_URL + "/order") + '</div>'
+  ].filter(Boolean).join("\\n");
+  const text = "Bonjour " + (opts.name || "") + ",\\n\\n" + opts.campaignTitle + "\\n" + opts.message + plainOffer + "\\nConsulter les disponibilités : " + SITE_URL + "/order\\n\\nVous recevez cet e-mail parce que les communications de rétention sont activées dans votre compte Texerra.";
+  return _send(opts.to, subject, shell(campaignTitle, "retention", body, SITE_URL + "/order"), text);
+}
