@@ -6,6 +6,7 @@ import { sendAdminContactEmail } from "../lib/mailer.js";
 import { sendUserPush } from "../lib/push-notifications.js";
 import { recordUserCommunication } from "../lib/user-communication-history.js";
 import { GRIZZLY_COUNTRIES } from "../lib/grizzlysms.js";
+import { getPaymentProviderCatalogsForAdmin } from "./topups.js";
 
 const router = Router();
 
@@ -2450,8 +2451,8 @@ const ADMIN_PAYMENT_METHODS = {
   },
   payment_ashtech: {
     label: "AshTech Pay",
-    description: "Paiements Mobile Money avec USSD, OTP et Wave selon le pays.",
-    message: "AshTech Pay est temporairement en maintenance.",
+    description: "Pays et moyens de paiement chargés depuis le catalogue du fournisseur.",
+    message: "Le paiement Afrique et cryptomonnaie est temporairement indisponible.",
   },
 } as const;
 
@@ -2476,7 +2477,8 @@ router.get("/payment-availability", requireAdmin, async (_req: Request, res: Res
   try {
     const ref = firestoreDb.collection("platformSettings").doc("paymentMethods");
     const snap = await ref.get();
-    res.json({ items: normalizeAdminPaymentMethods(snap.exists ? snap.data() : {}) });
+    const providers = await getPaymentProviderCatalogsForAdmin();
+    res.json({ items: normalizeAdminPaymentMethods(snap.exists ? snap.data() : {}), providers });
   } catch (error) {
     console.error("Admin payment availability read error:", error);
     res.status(500).json({ error: "Impossible de charger les paramètres des moyens de paiement." });
@@ -2485,6 +2487,78 @@ router.get("/payment-availability", requireAdmin, async (_req: Request, res: Res
 
 router.put("/payment-availability", requireAdmin, async (req: Request, res: Response) => {
   try {
+    if (req.body?.providerKey !== undefined) {
+      const providerKey = String(req.body.providerKey || "") as keyof typeof ADMIN_PAYMENT_METHODS;
+      const countryCode = String(req.body.countryCode || "").trim().toUpperCase();
+      const enabled = req.body.enabled;
+      const incomingMethods = req.body.methods;
+
+      if (!Object.prototype.hasOwnProperty.call(ADMIN_PAYMENT_METHODS, providerKey)) {
+        res.status(400).json({ error: "Fournisseur de paiement inconnu." });
+        return;
+      }
+      if (!/^[A-Z]{2}$/.test(countryCode) || typeof enabled !== "boolean" ||
+          !incomingMethods || typeof incomingMethods !== "object" || Array.isArray(incomingMethods)) {
+        res.status(400).json({ error: "Configuration du pays ou des moyens de paiement invalide." });
+        return;
+      }
+
+      const catalogs = await getPaymentProviderCatalogsForAdmin();
+      const provider = catalogs.find(item => item.key === providerKey);
+      const country = provider?.countries.find(item => item.code === countryCode);
+      if (!country) {
+        res.status(400).json({ error: "Ce pays ne figure pas dans le catalogue actuel du fournisseur." });
+        return;
+      }
+
+      const allowedMethods = new Set(country.methods.map(item => item.key));
+      const methods: Record<string, boolean> = {};
+      for (const [methodKey, methodEnabled] of Object.entries(incomingMethods)) {
+        if (!allowedMethods.has(methodKey) || typeof methodEnabled !== "boolean") {
+          res.status(400).json({ error: "Un moyen de paiement transmis est invalide." });
+          return;
+        }
+        methods[methodKey] = methodEnabled;
+      }
+
+      const settingsRef = firestoreDb.collection("platformSettings").doc("paymentMethods");
+      await firestoreDb.runTransaction(async transaction => {
+        const snapshot = await transaction.get(settingsRef);
+        const current = snapshot.exists ? (snapshot.data() || {}) : {};
+        const allCountries = current.countries && typeof current.countries === "object" ? current.countries : {};
+        const providerCountries = allCountries[providerKey] && typeof allCountries[providerKey] === "object"
+          ? allCountries[providerKey]
+          : {};
+        const currentCountry = providerCountries[countryCode] && typeof providerCountries[countryCode] === "object"
+          ? providerCountries[countryCode]
+          : {};
+
+        transaction.set(settingsRef, {
+          countries: {
+            ...allCountries,
+            [providerKey]: {
+              ...providerCountries,
+              [countryCode]: {
+                ...currentCountry,
+                enabled,
+                methods: { ...(currentCountry.methods || {}), ...methods },
+              },
+            },
+          },
+          updatedAt: FieldValue.serverTimestamp(),
+        }, { merge: true });
+      });
+
+      const saved = await settingsRef.get();
+      const savedData = saved.data() || {};
+      res.json({
+        ok: true,
+        items: normalizeAdminPaymentMethods(savedData),
+        providers: await getPaymentProviderCatalogsForAdmin(),
+      });
+      return;
+    }
+
     const key = String(req.body?.key || "");
     if (!Object.prototype.hasOwnProperty.call(ADMIN_PAYMENT_METHODS, key)) {
       res.status(400).json({ error: "Moyen de paiement inconnu." });
@@ -2503,7 +2577,8 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
     }, { merge: true });
 
     const snap = await firestoreDb.collection("platformSettings").doc("paymentMethods").get();
-    res.json({ ok: true, items: normalizeAdminPaymentMethods(snap.data()) });
+    const providers = await getPaymentProviderCatalogsForAdmin();
+    res.json({ ok: true, items: normalizeAdminPaymentMethods(snap.data()), providers });
   } catch (error) {
     console.error("Admin payment availability save error:", error);
     res.status(500).json({ error: "Impossible d'enregistrer ce moyen de paiement." });

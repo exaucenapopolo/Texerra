@@ -10,6 +10,80 @@
 
 const NELSIUSPAY_BASE = "https://api.nelsiuspay.com/api/v1";
 
+export interface NelsiusPublicPaymentCountry {
+  code: string;
+  name: string;
+  currency: string;
+  operators: string[];
+}
+
+/**
+ * Récupère la liste publique et actuelle des pays activés par NelsiusPay.
+ * Cette route est publique et ne nécessite pas de clé marchande.
+ */
+export async function getNelsiusPublicPaymentCountries(): Promise<NelsiusPublicPaymentCountry[]> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(`${NELSIUSPAY_BASE}/public/payment-config`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`NelsiusPay payment config returned HTTP ${response.status}`);
+    }
+
+    const payload: any = await response.json();
+    const root = payload?.data && typeof payload.data === "object" ? payload.data : payload;
+    const countryRows = Array.isArray(root)
+      ? root
+      : Array.isArray(root?.countries)
+        ? root.countries
+        : Array.isArray(root?.data)
+          ? root.data
+          : Array.isArray(root?.payment_config)
+            ? root.payment_config
+            : root?.countries && typeof root.countries === "object"
+              ? Object.values(root.countries)
+              : root && typeof root === "object"
+                ? Object.values(root).filter((value: any) => value && typeof value === "object")
+                : [];
+
+    const countries = countryRows.map((row: any) => ({
+      code: String(row?.code || row?.country_code || row?.countryCode || row?.iso2 || row?.iso_code || row?.country_iso || "").trim().toUpperCase(),
+      name: String(row?.name || row?.country_name || row?.countryName || row?.country || row?.label || row?.code || row?.country_code || "").trim(),
+      currency: String(row?.currency || row?.currency_code || row?.currencyCode || "").trim().toUpperCase(),
+      operators: Array.isArray(row?.operators)
+        ? row.operators.map((operator: any) => String(typeof operator === "string"
+          ? operator
+          : (operator?.name || operator?.label || operator?.code || "")).trim()).filter(Boolean)
+        : Array.isArray(row?.payment_operators)
+          ? row.payment_operators.map((operator: any) => String(typeof operator === "string"
+            ? operator
+            : (operator?.name || operator?.label || operator?.code || "")).trim()).filter(Boolean)
+          : Array.isArray(row?.payment_methods)
+            ? row.payment_methods.map((operator: any) => String(typeof operator === "string"
+              ? operator
+              : (operator?.name || operator?.label || operator?.code || "")).trim()).filter(Boolean)
+            : [],
+    })).filter((row: NelsiusPublicPaymentCountry) => /^[A-Z]{2}$/.test(row.code) && row.name && row.currency);
+
+    if (!countries.length) {
+      throw new Error("NelsiusPay returned an empty or unsupported public payment catalogue.");
+    }
+    return countries;
+  } catch (error: any) {
+    if (error?.name === "AbortError") {
+      throw new Error("NelsiusPay public payment catalogue timed out.");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+
 /* ────────────────────────────────────────────────────────────────── */
 /* Types                                                              */
 /* ────────────────────────────────────────────────────────────────── */

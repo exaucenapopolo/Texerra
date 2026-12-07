@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 type PaymentItem = {
   key: string;
@@ -8,66 +8,107 @@ type PaymentItem = {
   message: string;
 };
 
+type ProviderMethod = { key: string; label: string; enabled: boolean };
+type ProviderCountry = {
+  code: string;
+  name: string;
+  currency: string;
+  enabled: boolean;
+  methods: ProviderMethod[];
+};
+type PaymentProvider = {
+  key: string;
+  label: string;
+  description: string;
+  countries: ProviderCountry[];
+};
+
 const DEFAULT_ITEMS: PaymentItem[] = [
   {
     key: "payment_mobile_money",
     label: "Mobile Money — AccountPe",
-    description: "Orange Money, MTN, Airtel et autres opérateurs via AccountPe.",
+    description: "Disponibilité générale de ce moyen de paiement.",
     enabled: true,
     message: "Le paiement Mobile Money est temporairement indisponible.",
   },
   {
     key: "payment_card",
-    label: "Carte bancaire / PayPal — NelsiusPay",
-    description: "Paiements Visa, Mastercard et PayPal.",
+    label: "Cartes et portefeuilles — NelsiusPay",
+    description: "Disponibilité générale des paiements par carte et portefeuille.",
     enabled: true,
     message: "Le paiement par carte bancaire et PayPal est temporairement indisponible.",
   },
   {
     key: "payment_ashtech",
-    label: "AshTech Pay",
-    description: "Paiements Mobile Money avec USSD, OTP et Wave selon le pays.",
+    label: "Paiement Afrique et cryptomonnaie — AshTech Pay",
+    description: "Disponibilité générale de ce service.",
     enabled: true,
-    message: "AshTech Pay est temporairement en maintenance.",
+    message: "Le paiement Afrique & cryptomonnaie est temporairement indisponible.",
   },
 ];
 
 export default function PaymentAvailabilityPanel({ token }: { token: string }) {
   const [items, setItems] = useState<PaymentItem[]>(DEFAULT_ITEMS);
+  const [providers, setProviders] = useState<PaymentProvider[]>([]);
+  const [selectedProviderKey, setSelectedProviderKey] = useState("payment_ashtech");
+  const [selectedCountryCode, setSelectedCountryCode] = useState("");
   const [loading, setLoading] = useState(true);
   const [savingKey, setSavingKey] = useState("");
+  const [countrySaving, setCountrySaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  const selectedProvider = useMemo(
+    () => providers.find(provider => provider.key === selectedProviderKey) || null,
+    [providers, selectedProviderKey]
+  );
+  const selectedCountry = useMemo(
+    () => selectedProvider?.countries.find(country => country.code === selectedCountryCode) || null,
+    [selectedProvider, selectedCountryCode]
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
+    setNotice("");
     try {
       const response = await fetch("/api/admin/payment-availability", {
         headers: { Authorization: `Bearer ${token}` },
         cache: "no-store",
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || "Chargement impossible.");
+      if (!response.ok) throw new Error(data.error || "Impossible de charger les paramètres de paiement.");
+
       const rows = data.items || {};
-      setItems(DEFAULT_ITEMS.map((base) => ({
-        ...base,
-        ...(rows[base.key] || {}),
-      })));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erreur de chargement.");
+      setItems(DEFAULT_ITEMS.map(base => ({ ...base, ...(rows[base.key] || {}) })));
+
+      const nextProviders = Array.isArray(data.providers) ? data.providers as PaymentProvider[] : [];
+      setProviders(nextProviders);
+      const selected = nextProviders.find(provider => provider.key === selectedProviderKey) || nextProviders[0];
+      if (selected) {
+        setSelectedProviderKey(selected.key);
+        setSelectedCountryCode(current =>
+          selected.countries.some(country => country.code === current)
+            ? current
+            : (selected.countries[0]?.code || "")
+        );
+      } else {
+        setSelectedCountryCode("");
+      }
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "Erreur de chargement.");
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, selectedProviderKey]);
 
   useEffect(() => { void load(); }, [load]);
 
   const updateItem = (key: string, patch: Partial<PaymentItem>) => {
-    setItems((current) => current.map((item) => item.key === key ? { ...item, ...patch } : item));
+    setItems(current => current.map(item => item.key === key ? { ...item, ...patch } : item));
   };
 
-  const save = async (item: PaymentItem) => {
+  const saveItem = async (item: PaymentItem) => {
     setSavingKey(item.key);
     setError("");
     setNotice("");
@@ -85,16 +126,73 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
         }),
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || "Enregistrement impossible.");
+      if (!response.ok) throw new Error(data.error || "Impossible d'enregistrer cette disponibilité.");
+
       const rows = data.items || {};
-      setItems((current) => current.map((row) => row.key === item.key
-        ? { ...row, ...(rows[item.key] || {}) }
-        : row));
-      setNotice(item.label + " : paramètres enregistrés.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erreur d'enregistrement.");
+      setItems(current => current.map(row =>
+        row.key === item.key ? { ...row, ...(rows[item.key] || {}) } : row
+      ));
+      if (Array.isArray(data.providers)) setProviders(data.providers as PaymentProvider[]);
+      setNotice("Disponibilité générale enregistrée.");
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Erreur d'enregistrement.");
     } finally {
       setSavingKey("");
+    }
+  };
+
+  const updateSelectedCountry = (patch: Partial<ProviderCountry>) => {
+    if (!selectedProvider || !selectedCountry) return;
+    setProviders(current => current.map(provider => {
+      if (provider.key !== selectedProvider.key) return provider;
+      return {
+        ...provider,
+        countries: provider.countries.map(country =>
+          country.code === selectedCountry.code ? { ...country, ...patch } : country
+        ),
+      };
+    }));
+  };
+
+  const updateSelectedMethod = (methodKey: string, enabled: boolean) => {
+    if (!selectedCountry) return;
+    updateSelectedCountry({
+      methods: selectedCountry.methods.map(method =>
+        method.key === methodKey ? { ...method, enabled } : method
+      ),
+    });
+  };
+
+  const saveCountry = async () => {
+    if (!selectedProvider || !selectedCountry) return;
+    setCountrySaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/admin/payment-availability", {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          providerKey: selectedProvider.key,
+          countryCode: selectedCountry.code,
+          enabled: selectedCountry.enabled,
+          methods: Object.fromEntries(
+            selectedCountry.methods.map(method => [method.key, method.enabled])
+          ),
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Impossible d'enregistrer le pays.");
+
+      if (Array.isArray(data.providers)) setProviders(data.providers as PaymentProvider[]);
+      setNotice(`${selectedCountry.name} : disponibilité du pays et de ses moyens enregistrée.`);
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Erreur d'enregistrement.");
+    } finally {
+      setCountrySaving(false);
     }
   };
 
@@ -104,72 +202,216 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
         <div>
           <h2 className="text-lg font-bold text-slate-900">Disponibilité des moyens de paiement</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Désactivez temporairement un partenaire sans retirer son option du portefeuille.
-            Les paiements déjà lancés restent vérifiables.
+            Les réglages globaux restent actifs. Vous pouvez aussi couper un pays ou un moyen précis sans affecter les autres.
           </p>
         </div>
         <button
           type="button"
           onClick={() => void load()}
-          disabled={loading || !!savingKey}
+          disabled={loading || !!savingKey || countrySaving}
           className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
         >
           Actualiser
         </button>
       </div>
 
-      {error && <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-      {notice && <p role="status" className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{notice}</p>}
+      {error && (
+        <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+          {notice}
+        </p>
+      )}
+
       {loading ? (
-        <p className="py-5 text-sm text-slate-500">Chargement des moyens de paiement…</p>
+        <p className="py-5 text-sm text-slate-500">Chargement des paramètres de paiement…</p>
       ) : (
-        <div className="space-y-3">
-          {items.map((item) => (
-            <div key={item.key} className="rounded-xl border border-slate-200 p-3 sm:p-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <h3 className="font-semibold text-slate-900">{item.label}</h3>
-                  <p className="mt-0.5 text-xs text-slate-500">{item.description}</p>
+        <>
+          <div className="space-y-3">
+            {items.map(item => (
+              <div key={item.key} className="rounded-xl border border-slate-200 p-3 sm:p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="font-semibold text-slate-900">{item.label}</h3>
+                    <p className="mt-0.5 text-xs text-slate-500">{item.description}</p>
+                  </div>
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={item.enabled}
+                      onChange={event => updateItem(item.key, { enabled: event.target.checked })}
+                      className="h-4 w-4 accent-emerald-600"
+                    />
+                    <span className={item.enabled ? "text-emerald-700" : "text-amber-700"}>
+                      {item.enabled ? "Disponible" : "Indisponible"}
+                    </span>
+                  </label>
                 </div>
-                <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold">
-                  <input
-                    type="checkbox"
-                    checked={item.enabled}
-                    onChange={(event) => updateItem(item.key, { enabled: event.target.checked })}
-                    className="h-4 w-4 accent-emerald-600"
-                  />
-                  <span className={item.enabled ? "text-emerald-700" : "text-amber-700"}>
-                    {item.enabled ? "Disponible" : "Maintenance"}
-                  </span>
-                </label>
-              </div>
-              {!item.enabled && (
-                <div className="mt-3">
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">Message affiché aux utilisateurs</label>
-                  <textarea
-                    value={item.message}
-                    onChange={(event) => updateItem(item.key, { message: event.target.value })}
-                    maxLength={250}
-                    rows={2}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 outline-none focus:border-amber-500"
-                    placeholder="Expliquez brièvement l'indisponibilité…"
-                  />
-                  <p className="mt-1 text-right text-[11px] text-slate-400">{item.message.length}/250</p>
+
+                {!item.enabled && (
+                  <div className="mt-3">
+                    <label className="mb-1 block text-xs font-semibold text-slate-600">
+                      Message affiché aux utilisateurs
+                    </label>
+                    <textarea
+                      value={item.message}
+                      onChange={event => updateItem(item.key, { message: event.target.value })}
+                      maxLength={250}
+                      rows={2}
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 outline-none focus:border-amber-500"
+                      placeholder="Expliquez brièvement l'indisponibilité…"
+                    />
+                    <p className="mt-1 text-right text-[11px] text-slate-400">{item.message.length}/250</p>
+                  </div>
+                )}
+
+                <div className="mt-3 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => void saveItem(item)}
+                    disabled={savingKey === item.key || countrySaving}
+                    className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-700 disabled:opacity-50"
+                  >
+                    {savingKey === item.key ? "Enregistrement…" : "Enregistrer"}
+                  </button>
                 </div>
-              )}
-              <div className="mt-3 flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => void save(item)}
-                  disabled={savingKey === item.key}
-                  className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-700 disabled:opacity-50"
-                >
-                  {savingKey === item.key ? "Enregistrement…" : "Enregistrer"}
-                </button>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+
+          <div className="mt-6 border-t border-slate-200 pt-5">
+            <h3 className="text-base font-bold text-slate-900">Disponibilité par pays et par moyen de paiement</h3>
+            <p className="mt-1 text-sm text-slate-500">
+              Choisissez l'un des trois fournisseurs, puis un pays. Le pays peut être indisponible alors que certains de ses moyens restent configurés séparément.
+            </p>
+
+            {providers.length > 0 ? (
+              <div className="mt-4 space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-1 block text-xs font-semibold text-slate-600">Partenaire de paiement</span>
+                    <select
+                      value={selectedProviderKey}
+                      onChange={event => {
+                        const nextKey = event.target.value;
+                        const nextProvider = providers.find(provider => provider.key === nextKey);
+                        setSelectedProviderKey(nextKey);
+                        setSelectedCountryCode(nextProvider?.countries[0]?.code || "");
+                      }}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800"
+                    >
+                      {providers.map(provider => (
+                        <option key={provider.key} value={provider.key}>{provider.label}</option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block">
+                    <span className="mb-1 block text-xs font-semibold text-slate-600">Pays</span>
+                    <select
+                      value={selectedCountryCode}
+                      onChange={event => setSelectedCountryCode(event.target.value)}
+                      disabled={!selectedProvider?.countries.length}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 disabled:opacity-50"
+                    >
+                      {selectedProvider?.countries.map(country => (
+                        <option key={country.code} value={country.code}>
+                          {country.name} ({country.code}){country.enabled ? "" : " — indisponible"}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                {selectedProvider && (
+                  <p className="text-xs text-slate-500">{selectedProvider.description}</p>
+                )}
+
+                {selectedCountry ? (
+                  <div className="rounded-xl border border-slate-200 p-3 sm:p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h4 className="font-semibold text-slate-900">
+                          {selectedCountry.name}
+                          <span className="ml-1 text-xs font-normal text-slate-500">({selectedCountry.currency})</span>
+                        </h4>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          Ce réglage concerne uniquement ce pays et ce fournisseur.
+                        </p>
+                      </div>
+                      <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold">
+                        <input
+                          type="checkbox"
+                          checked={selectedCountry.enabled}
+                          onChange={event => updateSelectedCountry({ enabled: event.target.checked })}
+                          className="h-4 w-4 accent-emerald-600"
+                        />
+                        <span className={selectedCountry.enabled ? "text-emerald-700" : "text-amber-700"}>
+                          {selectedCountry.enabled ? "Pays disponible" : "Pays indisponible"}
+                        </span>
+                      </label>
+                    </div>
+
+                    <div className="mt-4">
+                      <h5 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
+                        Moyens de paiement dans ce pays
+                      </h5>
+                      {selectedCountry.methods.length > 0 ? (
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          {selectedCountry.methods.map(method => (
+                            <label
+                              key={method.key}
+                              className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5 text-sm"
+                            >
+                              <span className="font-medium text-slate-700">{method.label}</span>
+                              <span className="flex items-center gap-2 text-xs font-semibold">
+                                <input
+                                  type="checkbox"
+                                  checked={method.enabled}
+                                  onChange={event => updateSelectedMethod(method.key, event.target.checked)}
+                                  className="h-4 w-4 accent-emerald-600"
+                                />
+                                <span className={method.enabled ? "text-emerald-700" : "text-amber-700"}>
+                                  {method.enabled ? "Disponible" : "Indisponible"}
+                                </span>
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                          Aucun moyen de paiement individuel n'est retourné pour ce pays.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="mt-4 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => void saveCountry()}
+                        disabled={countrySaving || !!savingKey}
+                        className="rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-700 disabled:opacity-50"
+                      >
+                        {countrySaving ? "Enregistrement…" : "Enregistrer le pays"}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-800">
+                    Le catalogue de ce fournisseur est indisponible. Actualisez après avoir vérifié la connexion.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-800">
+                Les catalogues des fournisseurs n'ont pas pu être chargés.
+              </p>
+            )}
+          </div>
+        </>
       )}
     </section>
   );

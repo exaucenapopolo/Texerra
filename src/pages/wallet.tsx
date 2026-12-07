@@ -111,7 +111,7 @@ function getMethodLabel(m: UiPaymentMethod): string {
   if (m === "mobile_money") return "Mobile Money";
   if (m === "visa") return "Visa";
   if (m === "mastercard") return "Mastercard";
-  if (m === "ashtechpay") return "AshTech Pay";
+  if (m === "ashtechpay") return "Paiement Afrique et cryptomonnaie";
   return "PayPal";
 }
 
@@ -135,6 +135,7 @@ interface UserProfile {
   phone?: string;
   balance: number;
   currency?: string;
+  countryIso?: string | null;
 }
 
 /* ────────────────────────────────────────────────────────────────── */
@@ -257,11 +258,9 @@ function PaypalIconCompact({ className = "" }: { className?: string }) {
 
 /** Renvoie le bon logo compact pour un topup */
 function PaymentMethodIcon({ topup, className = "" }: { topup: Topup; className?: string }) {
-  if (topup.provider === "ashtechpay" || topup.method === "ashtechpay") return (
-    <div className={`${className} rounded-[11px] flex items-center justify-center`} style={{ background: "#ECFDF5", color: "#047857" }}>
-      <Zap className="w-5 h-5" />
-    </div>
-  );
+  if (topup.provider === "ashtechpay" || topup.method === "africa_crypto") {
+    return <MobileMoneyIcon className={className} />;
+  }
   if (topup.brand === "visa") return <VisaIconCompact className={className} />;
   if (topup.brand === "mastercard") return <MastercardIconCompact className={className} />;
   if (topup.brand === "paypal") return <PaypalIconCompact className={className} />;
@@ -981,7 +980,7 @@ function TopupHistoryItem({
     topup.brand === "visa" ? "Visa"
     : topup.brand === "mastercard" ? "Mastercard"
     : topup.brand === "paypal" ? "PayPal"
-    : topup.provider === "ashtechpay" || topup.method === "ashtechpay" ? "AshTech Pay"
+    : topup.provider === "ashtechpay" || topup.method === "africa_crypto" ? "Paiement Afrique et cryptomonnaie"
     : isCard ? "Carte bancaire"
     : "Mobile Money";
 
@@ -1121,7 +1120,7 @@ function TopupHistoryItem({
 export default function WalletPage() {
   useMeta({
     title: "Portefeuille — Rechargez votre solde Texerra",
-    description: "Rechargez votre solde Texerra par Mobile Money, Visa, Mastercard ou PayPal. Paiement rapide et sécurisé depuis toute l'Afrique.",
+    description: "Rechargez votre solde Texerra par Mobile Money, cartes, portefeuilles ou moyens de paiement africains et cryptomonnaies.",
     canonical: "https://texerra.site/wallet",
     noindex: true,
   });
@@ -1157,6 +1156,7 @@ export default function WalletPage() {
 
   const { data: paymentAvailability } = useQuery<{
     items: Record<string, { enabled: boolean; message: string }>;
+    countries?: Record<string, Record<string, { enabled?: boolean; methods?: Record<string, boolean> }>>;
   }>({
     queryKey: ["/api/topups/availability"],
     queryFn: async () => {
@@ -1253,7 +1253,7 @@ export default function WalletPage() {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Impossible de charger les pays AshTech Pay.");
+      if (!res.ok) throw new Error(data.error || "Impossible de charger les pays pour le moment.");
       return data;
     },
     enabled: !!user && paymentMethod === "ashtechpay",
@@ -1302,6 +1302,20 @@ export default function WalletPage() {
   const isCardMethod = paymentMethod === "visa" || paymentMethod === "mastercard" || paymentMethod === "paypal";
   const isPaymentOptionEnabled = (key: string) => paymentAvailability?.items?.[key]?.enabled !== false;
   const paymentMaintenanceMessage = (key: string) => paymentAvailability?.items?.[key]?.message || "Ce moyen de paiement est temporairement indisponible.";
+  const isProviderCountryEnabled = (providerKey: string, code: string) =>
+    !code || paymentAvailability?.countries?.[providerKey]?.[code]?.enabled !== false;
+  const isProviderMethodEnabled = (providerKey: string, code: string, methodKey: string) =>
+    !code || (
+      paymentAvailability?.countries?.[providerKey]?.[code]?.enabled !== false &&
+      paymentAvailability?.countries?.[providerKey]?.[code]?.methods?.[methodKey] !== false
+    );
+  const accountCountryIso = String(me?.countryIso || "").trim().toUpperCase();
+  const isCardBrandEnabled = (brand: string) =>
+    !accountCountryIso || (
+      isProviderCountryEnabled("payment_card", accountCountryIso) &&
+      isProviderMethodEnabled("payment_card", accountCountryIso, brand)
+    );
+  const selectedCardMethodEnabled = isCardBrandEnabled(paymentMethod);
 
   /* ── Dernier moyen utilisé (depuis l'historique) ── */
   const lastUsedMethod = useMemo<UiPaymentMethod | null>(() => {
@@ -1312,7 +1326,7 @@ export default function WalletPage() {
     }
     if (latest.method === "card") return "visa";
     if (latest.method === "mobile_money") return "mobile_money";
-    if (latest.provider === "ashtechpay" || latest.method === "ashtechpay") return "ashtechpay";
+    if (latest.provider === "ashtechpay" || latest.method === "africa_crypto") return "ashtechpay";
     return null;
   }, [topups]);
 
@@ -1329,6 +1343,12 @@ export default function WalletPage() {
   /* ── Pays de paiement ── */
   const countryStorageKey = `${COUNTRY_STORAGE_PREFIX}${userKey}`;
   const [countryIso, setCountryIso] = useState<string>("");
+  const selectedMobileCountryEnabled = !countryIso || isProviderCountryEnabled("payment_mobile_money", countryIso);
+  const selectedMobileMethodEnabled = !countryIso || isProviderMethodEnabled("payment_mobile_money", countryIso, "mobile_money");
+  const selectedAshtechCountryEnabled = !!countryIso && isProviderCountryEnabled("payment_ashtech", countryIso);
+  const selectedAshtechMethodEnabled = !!countryIso && !!ashtechOperator &&
+    isProviderMethodEnabled("payment_ashtech", countryIso, ashtechOperator);
+  const ashtechSelectedCountry = ashtechCountriesData?.countries.find(country => country.code === countryIso);
   const initializedForRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -1369,6 +1389,7 @@ export default function WalletPage() {
   }, [isAshtech, ashtechCountriesData, countryIso]);
 
   const handleCountryChange = (iso: string) => {
+    if (iso !== countryIso) setAshtechOperator("");
     setCountryIso(iso);
     if (!iso) return;
     if (!userKey || userKey === "guest") return;
@@ -1476,7 +1497,7 @@ export default function WalletPage() {
         name: form.name,
         email: form.email,
         mobile: form.mobile,
-        countryIso: !isCardMethod ? countryIso : "",
+        countryIso: isCardMethod ? accountCountryIso : countryIso,
         paymentMethod: isAshtech ? "ashtechpay" : isCardMethod ? "card" : "mobile_money",
         brand,
         ...(isAshtech ? { operator: ashtechOperator } : {}),
@@ -1828,7 +1849,7 @@ export default function WalletPage() {
                       <div className="flex-1 min-w-0">
                         <div className="font-bold text-foreground text-[15px]">Mobile Money</div>
                         <div className="text-xs text-muted-foreground mt-0.5">
-                          Orange Money · MTN MoMo · Wave · Airtel · Moov
+                          Paiement local selon les réseaux disponibles dans votre pays
                         </div>
                         {!isPaymentOptionEnabled("payment_mobile_money") && (
                           <>
@@ -1862,25 +1883,26 @@ export default function WalletPage() {
                   whileTap={isPaymentOptionEnabled("payment_ashtech") ? { scale: 0.98 } : undefined}
                   className="relative mb-4 w-full overflow-hidden rounded-2xl p-4 text-left transition-colors disabled:cursor-not-allowed"
                   style={{
-                    background: paymentMethod === "ashtechpay" ? "linear-gradient(135deg,#ECFDF5,#F7F4ED 75%)" : BRAND.surface,
-                    border: paymentMethod === "ashtechpay" ? "2px solid #059669" : `1px solid ${BRAND.border}`,
+                    background: paymentMethod === "ashtechpay" ? `linear-gradient(135deg, ${BRAND.primarySoft}, ${BRAND.surface} 70%)` : BRAND.surface,
+                    border: paymentMethod === "ashtechpay" ? `2px solid ${BRAND.primary}` : `1px solid ${BRAND.border}`,
                     opacity: isPaymentOptionEnabled("payment_ashtech") ? 1 : 0.48,
                   }}
                   aria-pressed={paymentMethod === "ashtechpay"}
                 >
-                  <div className="flex items-center gap-4">
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl" style={{ background: "#D1FAE5", color: "#047857" }}>
-                      <Zap className="h-5 w-5" />
-                    </div>
+                  <div className="relative flex items-center gap-4">
+                    <MobileMoneyIcon className="w-11 h-11 rounded-xl shrink-0" />
                     <div className="min-w-0 flex-1">
-                      <div className="font-bold text-[15px] text-foreground">AshTech Pay</div>
-                      <div className="mt-0.5 text-xs text-muted-foreground">Paiement direct Mobile Money · USSD · OTP · Wave</div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-[15px] text-foreground">Paiement Afrique et cryptomonnaie</span>
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-800">Nouveau</span>
+                      </div>
+                      <div className="mt-0.5 text-xs text-muted-foreground">Payez avec les moyens disponibles dans votre pays, partout en Afrique.</div>
                       {!isPaymentOptionEnabled("payment_ashtech") && (
                         <div className="mt-1 text-xs font-semibold text-amber-700">Indisponible · Maintenance</div>
                       )}
                     </div>
                     {paymentMethod === "ashtechpay" && isPaymentOptionEnabled("payment_ashtech") && (
-                      <Check className="h-5 w-5 shrink-0 text-emerald-700" />
+                      <Check className="h-5 w-5 shrink-0" style={{ color: BRAND.primaryDark }} />
                     )}
                   </div>
                   {!isPaymentOptionEnabled("payment_ashtech") && (
@@ -1913,7 +1935,7 @@ export default function WalletPage() {
                       logo={<VisaLogo className="w-full h-auto max-h-12" />}
                       label="Visa"
                       index={0}
-                      disabled={!isPaymentOptionEnabled("payment_card")}
+                      disabled={!isPaymentOptionEnabled("payment_card") || !isCardBrandEnabled("visa")}
                     />
                     <PaymentBrandButton
                       selected={paymentMethod === "mastercard"}
@@ -1921,7 +1943,7 @@ export default function WalletPage() {
                       logo={<MastercardLogo className="w-full h-auto max-h-12" />}
                       label="Mastercard"
                       index={1}
-                      disabled={!isPaymentOptionEnabled("payment_card")}
+                      disabled={!isPaymentOptionEnabled("payment_card") || !isCardBrandEnabled("mastercard")}
                     />
                     <PaymentBrandButton
                       selected={paymentMethod === "paypal"}
@@ -1929,7 +1951,7 @@ export default function WalletPage() {
                       logo={<PaypalLogo className="w-full h-auto max-h-12" />}
                       label="PayPal"
                       index={2}
-                      disabled={!isPaymentOptionEnabled("payment_card")}
+                      disabled={!isPaymentOptionEnabled("payment_card") || !isCardBrandEnabled("paypal")}
                     />
                   </div>
 
@@ -2002,11 +2024,17 @@ export default function WalletPage() {
                         }}
                       >
                         <option value="">— Sélectionnez votre pays —</option>
-                        {(isAshtech ? ashtechCountries : ALLOWED_COUNTRIES).map(c => (
-                          <option key={c.code} value={c.code}>
-                            {c.name} ({c.currency})
-                          </option>
-                        ))}
+                        {(isAshtech ? ashtechCountries : ALLOWED_COUNTRIES).map(c => {
+                          const countryEnabled = isProviderCountryEnabled(
+                            isAshtech ? "payment_ashtech" : "payment_mobile_money",
+                            c.code
+                          );
+                          return (
+                            <option key={c.code} value={c.code} disabled={!countryEnabled}>
+                              {c.name} ({c.currency}){countryEnabled ? "" : " — Indisponible"}
+                            </option>
+                          );
+                        })}
                       </select>
                       {!countryIso && (
                         <p className="text-xs text-muted-foreground mt-1.5">
@@ -2024,11 +2052,16 @@ export default function WalletPage() {
                             style={{ borderColor: BRAND.border }}
                           >
                             <option value="">{!countryIso ? "Sélectionnez d'abord votre pays" : "— Sélectionnez votre opérateur —"}</option>
-                            {(ashtechCountries.find(country => country.code === countryIso)?.operators || []).map((operator) => (
-                              <option key={operator} value={operator}>{operator}</option>
-                            ))}
+                            {(ashtechSelectedCountry?.operators || []).map(operator => {
+                              const methodEnabled = isProviderMethodEnabled("payment_ashtech", countryIso, operator);
+                              return (
+                                <option key={operator} value={operator} disabled={!methodEnabled}>
+                                  {operator}{methodEnabled ? "" : " — Indisponible"}
+                                </option>
+                              );
+                            })}
                           </select>
-                          {ashtechCountriesLoading && <p className="mt-1 text-xs text-muted-foreground">Chargement des pays et opérateurs AshTech…</p>}
+                          {ashtechCountriesLoading && <p className="mt-1 text-xs text-muted-foreground">Chargement des pays et moyens de paiement…</p>}
                           {ashtechCountriesError && <p className="mt-1 text-xs text-red-600">{(ashtechCountriesError as Error).message}</p>}
                           {countryIso && !localCurrency && <p className="mt-1 text-xs text-red-600">La devise de ce pays n'est pas encore configurée pour le portefeuille Texerra.</p>}
                         </div>
@@ -2162,7 +2195,7 @@ export default function WalletPage() {
                     </div>
                     {isAshtech && (
                       <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-                        Montant indicatif envoyé au partenaire : {ashtechEstimatedAmount.toLocaleString("fr-FR")} {payCurrency}. Le crédit final en euros est calculé sur le montant net réellement confirmé, après les frais AshTech.
+                        Montant indicatif dans la devise locale : {ashtechEstimatedAmount.toLocaleString("fr-FR")} {payCurrency}. Le crédit final en euros est calculé selon le montant net effectivement confirmé.
                       </p>
                     )}
                   </motion.div>
@@ -2173,12 +2206,12 @@ export default function WalletPage() {
                   onClick={() => {
                     if (!amount || amount < MIN_AMOUNT) return;
                     if (!isCardMethod && !countryIso) return;
-                    if (isAshtech && (!ashtechOperator || !localCurrency || !isPaymentOptionEnabled("payment_ashtech"))) return;
-                    if (paymentMethod === "mobile_money" && !isPaymentOptionEnabled("payment_mobile_money")) return;
-                    if (isCardMethod && !isPaymentOptionEnabled("payment_card")) return;
+                    if (isAshtech && (!ashtechOperator || !localCurrency || !isPaymentOptionEnabled("payment_ashtech") || !selectedAshtechCountryEnabled || !selectedAshtechMethodEnabled)) return;
+                    if (paymentMethod === "mobile_money" && (!isPaymentOptionEnabled("payment_mobile_money") || !selectedMobileCountryEnabled || !selectedMobileMethodEnabled)) return;
+                    if (isCardMethod && (!isPaymentOptionEnabled("payment_card") || !selectedCardMethodEnabled)) return;
                     setStep("details");
                   }}
-                  disabled={!amount || amount < MIN_AMOUNT || (!isCardMethod && !countryIso) || (isAshtech && (!ashtechOperator || !localCurrency || !isPaymentOptionEnabled("payment_ashtech"))) || (paymentMethod === "mobile_money" && !isPaymentOptionEnabled("payment_mobile_money")) || (isCardMethod && !isPaymentOptionEnabled("payment_card"))}
+                  disabled={!amount || amount < MIN_AMOUNT || (!isCardMethod && !countryIso) || (isAshtech && (!ashtechOperator || !localCurrency || !isPaymentOptionEnabled("payment_ashtech") || !selectedAshtechCountryEnabled || !selectedAshtechMethodEnabled)) || (paymentMethod === "mobile_money" && (!isPaymentOptionEnabled("payment_mobile_money") || !selectedMobileCountryEnabled || !selectedMobileMethodEnabled)) || (isCardMethod && (!isPaymentOptionEnabled("payment_card") || !selectedCardMethodEnabled))}
                   whileHover={amount && amount >= MIN_AMOUNT ? { y: -2 } : undefined}
                   whileTap={{ scale: 0.98 }}
                   className="relative w-full flex items-center justify-center gap-2 py-4 text-white font-bold rounded-2xl transition-all disabled:opacity-40 disabled:cursor-not-allowed overflow-hidden group"
@@ -2248,7 +2281,7 @@ export default function WalletPage() {
                       {isCardMethod
                         ? `Paiement par ${getMethodLabel(paymentMethod)}`
                         : isAshtech
-                          ? `AshTech Pay · ${selectedCountry?.name || "Pays non sélectionné"}`
+                          ? `Paiement Afrique et cryptomonnaie · ${selectedCountry?.name || "Pays non sélectionné"}`
                           : selectedCountry ? `Paiement depuis ${selectedCountry.name}` : "Pour votre paiement"}
                     </p>
                   </div>
@@ -2331,9 +2364,9 @@ export default function WalletPage() {
                   disabled={
                     !form.name || !form.email || !form.mobile ||
                     (!isCardMethod && !countryIso) ||
-                    (isAshtech && (!ashtechOperator || !localCurrency || !isPaymentOptionEnabled("payment_ashtech"))) ||
-                    (paymentMethod === "mobile_money" && !isPaymentOptionEnabled("payment_mobile_money")) ||
-                    (isCardMethod && !isPaymentOptionEnabled("payment_card")) ||
+                    (isAshtech && (!ashtechOperator || !localCurrency || !isPaymentOptionEnabled("payment_ashtech") || !selectedAshtechCountryEnabled || !selectedAshtechMethodEnabled)) ||
+                    (paymentMethod === "mobile_money" && (!isPaymentOptionEnabled("payment_mobile_money") || !selectedMobileCountryEnabled || !selectedMobileMethodEnabled)) ||
+                    (isCardMethod && (!isPaymentOptionEnabled("payment_card") || !selectedCardMethodEnabled)) ||
                     initiateTopupMutation.isPending
                   }
                   whileHover={!initiateTopupMutation.isPending ? { y: -2 } : undefined}
@@ -2349,7 +2382,7 @@ export default function WalletPage() {
                   ) : (
                     <>
                       <Lock className="w-4 h-4" />
-                      {isAshtech ? "Payer avec AshTech Pay" : isCardMethod ? `Payer par ${getMethodLabel(paymentMethod)}` : "Payer"} {amount?.toFixed(2)} €
+                      {isAshtech ? "Continuer" : isCardMethod ? `Payer par ${getMethodLabel(paymentMethod)}` : "Payer"} {amount?.toFixed(2)} €
                       <ArrowRight className="w-5 h-5" />
                     </>
                   )}
@@ -2402,7 +2435,7 @@ export default function WalletPage() {
                 <h2 className="text-xl font-bold mb-2 text-foreground">Paiement en attente</h2>
                 <p className="text-muted-foreground mb-2 text-sm leading-relaxed max-w-md mx-auto">
                   {isAshtech
-                    ? "Validez la demande sur votre téléphone. Selon le pays et l'opérateur, AshTech peut demander un code OTP ou ouvrir Wave."
+                    ? "Validez la demande sur votre téléphone. Selon le pays et le moyen de paiement, une validation supplémentaire peut être nécessaire."
                     : "Complétez le paiement dans la fenêtre ouverte, puis revenez ici."}
                 </p>
                 <p className="text-xs text-muted-foreground mb-6">
@@ -2445,7 +2478,7 @@ export default function WalletPage() {
                     rel="noreferrer"
                     className="mb-4 flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800"
                   >
-                    <ExternalLink className="h-4 w-4" /> Ouvrir Wave
+                    <ExternalLink className="h-4 w-4" /> Ouvrir la page de paiement
                   </a>
                 )}
                 {topupStatus && topupStatus.status !== "pending" && topupStatus.status !== "otp_required" && (
