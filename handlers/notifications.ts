@@ -1,11 +1,12 @@
 import { Router, type Request, type Response } from "express";
+import { createHash } from "node:crypto";
 import { FieldPath, FieldValue, type QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { firestoreDb } from "../lib/firebase-admin.js";
 import { checkOrder, cancelOrder, finishOrder, GRIZZLY_COUNTRIES } from "../lib/grizzlysms.js";
 import { dispatchDeveloperWebhook } from "../lib/developer-webhooks.js";
-import { getCachedPrices, computeSellingPrice, grizzlyIdFromIso } from "../lib/priceCache.js";
+import { getCachedPrices, computeSellingPrice } from "../lib/priceCache.js";
 import { SERVICE_REGISTRY } from "../lib/serviceRegistry.js";
-import { sendSmsCodeEmail } from "../lib/mailer.js";
+import { sendSmsCodeEmail, sendRetentionEmail } from "../lib/mailer.js";
 import { sendUserPush, pushReceiptDocumentId } from "../lib/push-notifications.js";
 import { recordUserCommunication } from "../lib/user-communication-history.js";
 import { atomicRefundOrder } from "./orders.js";
@@ -191,52 +192,79 @@ router.post("/scheduled/order-poll", async (req: Request, res: Response) => {
   res.json({ ok: true, checked, completed, expired, errors });
 });
 
-function pickOffer(prices: any, orders: any[]) {
-  const servicePriority = ["wa", "fb", "tg", "nf", "ig", "lf", "wb", "tk"];
-  const countryPriority = ["CA", "FR", "US", "CM", "CI", "SN", "NG", "GH", "CD", "CG", "GA", "BJ", "TG", "KE", "RW", "UG", "ML", "BF", "NE", "MA"];
-  const available: Array<{ countryId: number; iso: string; country: string; serviceCode: string; service: string; price: number }> = [];
+function normalizeRetentionCountryIso(value: unknown): string {
+  const raw = String(value ?? "").trim();
+  if (/^\d+$/.test(raw)) return String(GRIZZLY_COUNTRIES[Number(raw)]?.iso ?? raw).toUpperCase();
+  return raw.toUpperCase();
+}
+
+type RetentionOffer = {
+  countryId: number;
+  iso: string;
+  country: string;
+  serviceCode: string;
+  service: string;
+  price: number;
+  offerKey: string;
+};
+
+function pickOffer(prices: any, orders: any[], excludedOfferKeys: Set<string>, seed: string): RetentionOffer | null {
+  const available: RetentionOffer[] = [];
+  const cutoff = Date.now() - 45 * 24 * 60 * 60 * 1000;
+  const recentOrders = orders.filter((order) => {
+    const createdAt = order.createdAt?.toDate ? order.createdAt.toDate().getTime() : new Date(order.createdAt ?? 0).getTime();
+    return Number.isFinite(createdAt) && createdAt >= cutoff;
+  });
+  const purchasedPairs = new Set<string>();
+  const purchasedServices = new Set<string>();
+  const purchasedCountries = new Set<string>();
+
+  for (const order of recentOrders) {
+    const serviceCode = String(order.serviceCode ?? "").trim().toLowerCase();
+    const iso = normalizeRetentionCountryIso(order.countryCode);
+    if (serviceCode && iso) purchasedPairs.add(serviceCode + "|" + iso);
+    if (serviceCode) purchasedServices.add(serviceCode);
+    if (iso) purchasedCountries.add(iso);
+  }
 
   for (const [rawCountryId, entries] of Object.entries(prices ?? {})) {
     const countryId = Number(rawCountryId);
     const country = GRIZZLY_COUNTRIES[countryId];
     if (!country || !entries || typeof entries !== "object") continue;
-    for (const [serviceCode, rawEntry] of Object.entries(entries as Record<string, any>)) {
+    for (const [rawServiceCode, rawEntry] of Object.entries(entries as Record<string, any>)) {
+      const serviceCode = String(rawServiceCode).trim().toLowerCase();
       const meta = SERVICE_REGISTRY[serviceCode];
       const entry = rawEntry as any;
       if (!meta?.enabled || !entry || Number(entry.count) <= 0 || !Number.isFinite(Number(entry.cost)) || Number(entry.cost) <= 0) continue;
+      const iso = String(country.iso ?? "").toUpperCase();
+      const offerKey = serviceCode + "|" + iso;
+      if (!iso || excludedOfferKeys.has(offerKey) || purchasedPairs.has(offerKey)) continue;
       available.push({
         countryId,
-        iso: country.iso,
+        iso,
         country: country.fr,
         serviceCode,
         service: meta.displayName,
         price: computeSellingPrice(Number(entry.cost)),
+        offerKey,
       });
     }
   }
+
   if (!available.length) return null;
-
-  const lastOrder = orders[0];
-  if (lastOrder) {
-    const previousService = String(lastOrder.serviceCode ?? "");
-    const previousCountry = String(lastOrder.countryCode ?? "");
-    const preferredCountryId = /^\d+$/.test(previousCountry) ? Number(previousCountry) : grizzlyIdFromIso(previousCountry);
-    const preferred = available
-      .filter((item) => item.serviceCode === previousService && item.countryId === preferredCountryId)
-      .sort((a, b) => a.price - b.price)[0];
-    if (preferred) return preferred;
-  }
-
-  available.sort((a, b) => {
-    const aCountry = countryPriority.indexOf(a.iso);
-    const bCountry = countryPriority.indexOf(b.iso);
-    const aService = servicePriority.indexOf(a.serviceCode);
-    const bService = servicePriority.indexOf(b.serviceCode);
-    return (aCountry < 0 ? 999 : aCountry) - (bCountry < 0 ? 999 : bCountry) ||
-      (aService < 0 ? 999 : aService) - (bService < 0 ? 999 : bService) ||
-      a.price - b.price;
+  const ranked = available.map((item) => {
+    let score = 100;
+    if (!purchasedServices.has(item.serviceCode)) score += 35;
+    if (!purchasedCountries.has(item.iso)) score += 22;
+    const tieBreaker = createHash("sha256").update(seed + "|" + item.offerKey).digest("hex");
+    return { item, score, tieBreaker };
   });
-  return available[0];
+  ranked.sort((a, b) =>
+    b.score - a.score ||
+    a.tieBreaker.localeCompare(b.tieBreaker) ||
+    a.item.price - b.item.price
+  );
+  return ranked[0]?.item ?? null;
 }
 
 function getDoualaDateKey(date = new Date()): string {
@@ -245,12 +273,56 @@ function getDoualaDateKey(date = new Date()): string {
   }).format(date);
 }
 
+function getDoualaWeekKey(date = new Date()): string {
+  const parts = getDoualaDateKey(date).split("-").map(Number);
+  const localDate = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  const weekday = localDate.getUTCDay() || 7;
+  localDate.setUTCDate(localDate.getUTCDate() + 4 - weekday);
+  const weekYear = localDate.getUTCFullYear();
+  const weekNumber = Math.ceil((((localDate.getTime() - Date.UTC(weekYear, 0, 1)) / 86400000) + 1) / 7);
+  return String(weekYear) + "-W" + String(weekNumber).padStart(2, "0");
+}
+
+function getDateMillis(value: any): number {
+  if (value?.toDate && typeof value.toDate === "function") return value.toDate().getTime();
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "string" || typeof value === "number") return new Date(value).getTime();
+  return Number.NaN;
+}
+
+function isRetentionWeekLocked(user: Record<string, any>, now: Date, weekKey: string): boolean {
+  const lastSentAt = getDateMillis(user.retentionLastSentAt);
+  let lastWeek = String(user.retentionLastSentWeek ?? "");
+  if (!lastWeek && user.retentionLastSentDate) {
+    const legacyDate = new Date(String(user.retentionLastSentDate) + "T12:00:00+01:00");
+    if (!Number.isNaN(legacyDate.getTime())) lastWeek = getDoualaWeekKey(legacyDate);
+  } else if (!lastWeek && Number.isFinite(lastSentAt)) {
+    lastWeek = getDoualaWeekKey(new Date(lastSentAt));
+  }
+  if (lastWeek === weekKey) return true;
+  return Number.isFinite(lastSentAt) && now.getTime() - lastSentAt < 6 * 24 * 60 * 60 * 1000;
+}
+
+function getRecentRetentionOfferKeys(user: Record<string, any>, now: Date): Set<string> {
+  const cutoff = now.getTime() - 30 * 24 * 60 * 60 * 1000;
+  const history = Array.isArray(user.retentionOfferHistory) ? user.retentionOfferHistory : [];
+  const keys = new Set<string>();
+  for (const value of history) {
+    const parts = String(value).split("|");
+    if (parts.length < 3) continue;
+    const sentAt = new Date(parts[2] + "T12:00:00+01:00").getTime();
+    if (Number.isFinite(sentAt) && sentAt >= cutoff) keys.add(parts[0] + "|" + parts[1]);
+  }
+  return keys;
+}
+
 router.post("/scheduled/retention", async (req: Request, res: Response) => {
   if (!isAuthorizedSchedule(req)) { res.status(401).json({ error: "Unauthorized" }); return; }
 
   const now = new Date();
   const nowIso = now.toISOString();
   const today = getDoualaDateKey(now);
+  const weekKey = getDoualaWeekKey(now);
   const pricesPromise = getCachedPrices().catch((error) => {
     console.error("[notifications] Could not fetch current provider prices:", error);
     return null;
@@ -270,83 +342,242 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
   const prices = await pricesPromise;
 
   let inAppCreated = 0;
-  let pushSent = 0;
+  let pushAcceptedDevices = 0;
+  let pushNotAccepted = 0;
+  let emailFallbackSent = 0;
+  let emailFallbackFailed = 0;
   let skippedCount = 0;
   let errorCount = 0;
 
   const processUser = async (userDoc: QueryDocumentSnapshot) => {
     const user = userDoc.data();
     if (user.notificationPreferences?.retentionEnabled === false) { skippedCount++; return; }
+    if (!prices) { skippedCount++; return; }
+    if (isRetentionWeekLocked(user, now, weekKey)) { skippedCount++; return; }
 
-    const notificationRef = userDoc.ref.collection("notifications").doc("daily-" + today);
-    const existingNotification = await notificationRef.get();
-    if (existingNotification.exists || user.retentionLastSentDate === today) { skippedCount++; return; }
-
-    let latestOrder: any = null;
+    let orderHistory: any[] = [];
     try {
       const orderSnap = await firestoreDb.collection("orders")
-        .where("userId", "==", userDoc.id).orderBy("createdAt", "desc").limit(1).get();
-      latestOrder = orderSnap.empty ? null : orderSnap.docs[0].data();
+        .where("userId", "==", userDoc.id)
+        .orderBy("createdAt", "desc")
+        .limit(20)
+        .get();
+      orderHistory = orderSnap.docs.map((doc) => doc.data());
     } catch (error) {
-      console.error("[notifications] Could not read latest user order:", userDoc.id, error);
+      console.error("[notifications] Could not read recent user orders:", userDoc.id, error);
     }
 
-    const offer = prices ? pickOffer(prices, latestOrder ? [latestOrder] : []) : null;
-    const previousPrice = Number(latestOrder?.priceNum ?? latestOrder?.price ?? NaN);
-    const cheaper = Boolean(offer && Number.isFinite(previousPrice) && offer.price < previousPrice);
+    const excludedOfferKeys = getRecentRetentionOfferKeys(user, now);
+    const offer = pickOffer(prices, orderHistory, excludedOfferKeys, userDoc.id + "|" + weekKey);
+    if (!offer) { skippedCount++; return; }
+
+    const sequence = Math.max(0, Number(user.retentionSequence ?? 0));
     const firstName = String(user.name ?? "").trim().split(/\s+/)[0] || "Bonjour";
-    const priceText = offer
-      ? (cheaper ? "Bonne nouvelle : " : "") + offer.service + " est disponible en " + offer.country + " à " + offer.price.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €" + (cheaper ? ", à un tarif inférieur à celui de votre dernière commande." : " actuellement.")
-      : "Découvrez les services, les pays et les disponibilités actuelles dans le catalogue Texerra.";
-    const sequence = Number(user.retentionSequence ?? 0);
-    const messages = [
-      firstName + ", voici votre suggestion Texerra du jour. " + priceText + " Consultez les disponibilités avant votre prochaine commande.",
-      firstName + ", un nouveau besoin de vérification ? " + priceText + " Votre espace Texerra est prêt.",
-      "Un conseil personnalisé pour " + firstName + " : " + priceText + " Retrouvez les services disponibles en quelques instants.",
-      firstName + ", gardez Texerra à portée de main. " + priceText + " Ouvrez le catalogue pour voir les options actuelles.",
+    const priceText = offer.price.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+    const campaignCopies = [
+      {
+        title: "Explorez " + offer.service + " dans un autre pays",
+        message: firstName + ", vous pouvez aussi comparer les options selon le pays. Le catalogue affiche actuellement " + offer.service + " au " + offer.country + " à partir de " + priceText + ". Consultez les disponibilités avant de choisir."
+      },
+      {
+        title: "Une nouvelle piste pour vos vérifications",
+        message: "Vous n'êtes pas limité au même pays pour chaque besoin. Pour " + offer.service + ", un numéro du " + offer.country + " est actuellement proposé à partir de " + priceText + ". Comparez les possibilités dans le catalogue Texerra."
+      },
+      {
+        title: "Un numéro adapté à votre prochain besoin",
+        message: "Pour une inscription personnelle ou un besoin professionnel, le pays du numéro peut compter. Regardez l'option " + offer.service + " · " + offer.country + ", affichée à partir de " + priceText + ", puis comparez les autres possibilités."
+      },
+      {
+        title: "Élargissez vos possibilités avec Texerra",
+        message: "Un autre service ou un autre pays peut mieux correspondre à votre prochain projet. Cette semaine, voici une piste concrète : " + offer.service + " au " + offer.country + ", à partir de " + priceText + ". Vérifiez le tarif et le stock avant de commander."
+      },
+      {
+        title: "Une option à comparer avant votre prochaine commande",
+        message: "Découvrez aussi les autres combinaisons proposées. " + offer.service + " en " + offer.country + " est affiché à partir de " + priceText + " selon le catalogue consulté. Commandez uniquement si cette option correspond à votre besoin."
+      },
+      {
+        title: "Et si votre prochain numéro venait d'ailleurs ?",
+        message: "Vous pouvez choisir un pays différent selon le service ou l'usage. En ce moment, le catalogue affiche " + offer.service + " pour " + offer.country + " à partir de " + priceText + ". Retrouvez les disponibilités actualisées dans votre espace."
+      }
     ];
-    const title = offer ? offer.service + " · " + offer.country : "Votre conseil Texerra du jour";
-    const message = messages[sequence % messages.length].slice(0, 480);
+    const copy = campaignCopies[sequence % campaignCopies.length];
+    const title = copy.title.slice(0, 120);
+    const message = copy.message.slice(0, 480);
+    const notificationRef = userDoc.ref.collection("notifications").doc("retention-" + weekKey);
+
     const created = await firestoreDb.runTransaction(async (transaction) => {
-      const freshUser = await transaction.get(userDoc.ref);
-      const existing = await transaction.get(notificationRef);
-      if (!freshUser.exists || existing.exists) return false;
-      const freshData = freshUser.data() ?? {};
-      if (freshData.notificationPreferences?.retentionEnabled === false || freshData.retentionLastSentDate === today) return false;
+      const freshUserSnap = await transaction.get(userDoc.ref);
+      const existingNotification = await transaction.get(notificationRef);
+      if (!freshUserSnap.exists || existingNotification.exists) return false;
+      const freshUser = freshUserSnap.data() ?? {};
+      if (freshUser.notificationPreferences?.retentionEnabled === false || isRetentionWeekLocked(freshUser, now, weekKey)) return false;
+      if (getRecentRetentionOfferKeys(freshUser, now).has(offer.offerKey)) return false;
+
+      const history = Array.isArray(freshUser.retentionOfferHistory) ? freshUser.retentionOfferHistory : [];
+      const cutoff = now.getTime() - 30 * 24 * 60 * 60 * 1000;
+      const keptHistory = history.filter((value: unknown) => {
+        const parts = String(value).split("|");
+        if (parts.length < 3) return false;
+        const sentAt = new Date(parts[2] + "T12:00:00+01:00").getTime();
+        return Number.isFinite(sentAt) && sentAt >= cutoff;
+      });
+      keptHistory.push(offer.offerKey + "|" + today);
+
       transaction.set(notificationRef, {
-        id: notificationRef.id, type: "retention", title, message, url: "/order",
-        source: "automatic", read: false, createdAt: nowIso,
+        id: notificationRef.id,
+        type: "retention",
+        title,
+        message,
+        url: "/order",
+        source: "automatic",
+        read: false,
+        createdAt: nowIso,
+        weekKey,
+        offerKey: offer.offerKey,
+        serviceCode: offer.serviceCode,
+        countryCode: offer.iso,
+        price: offer.price,
+        deliveryStatus: "pending",
       });
       transaction.set(userDoc.ref, {
-        retentionLastSentAt: nowIso, retentionLastSentDate: today,
+        retentionLastSentAt: nowIso,
+        retentionLastSentDate: today,
+        retentionLastSentWeek: weekKey,
         retentionSequence: FieldValue.increment(1),
+        retentionOfferHistory: keptHistory.slice(-50),
       }, { merge: true });
       return true;
     });
+
     if (!created) { skippedCount++; return; }
     inAppCreated++;
 
     await recordUserCommunication(userDoc.id, {
-      channel: "in_app", status: "sent", source: "automatic",
-      eventKey: "daily-retention-in-app-" + today, templateId: "daily_retention",
-      subject: title, message, recipient: String(user.email ?? ""),
-      recipientName: String(user.name ?? ""), notificationId: notificationRef.id,
-    }).catch((error) => console.error("[notifications] Daily in-app history error:", error));
+      channel: "in_app",
+      status: "sent",
+      source: "automatic",
+      eventKey: "weekly-retention-in-app-" + weekKey,
+      templateId: "weekly_retention",
+      subject: title,
+      message,
+      recipient: String(user.email ?? ""),
+      recipientName: String(user.name ?? ""),
+      notificationId: notificationRef.id,
+    }).catch((error) => console.error("[notifications] Weekly in-app history error:", error));
 
-    try{
-      const result=await sendUserPush(userDoc.id,{title,body:message,url:"/order",type:"retention",tag:"retention-"+today,notificationId:notificationRef.id});
-      if(result.successCount>0){pushSent+=result.successCount;await notificationRef.set({pushSentAt:new Date().toISOString()},{merge:true});}
-      if(result.successCount>0||result.failureCount>0){
-        await recordUserCommunication(userDoc.id,{channel:"push",status:result.successCount>0?"sent":"failed",source:"automatic",
-          eventKey:"daily-retention-push-"+today,templateId:"daily_retention",subject:title,message,
-          recipient:String(user.email??""),recipientName:String(user.name??""),notificationId:notificationRef.id,
-          pushSuccessCount:result.successCount,pushFailureCount:result.failureCount,
-          ...(result.receiptKey?{pushReceiptKey:result.receiptKey}:{})})
-          .catch(error=>console.error("[notifications] Daily push history error:",error));
-      }
+    let pushSuccessCount = 0;
+    let pushFailureCount = 0;
+    let pushAccepted = false;
+    let pushFailureReason = "push_not_accepted";
+    try {
+      const result = await sendUserPush(userDoc.id, {
+        title,
+        body: message,
+        url: "/order",
+        type: "retention",
+        tag: "retention-" + weekKey,
+        notificationId: notificationRef.id,
+      });
+      pushSuccessCount = result.successCount;
+      pushFailureCount = result.failureCount;
+      pushAccepted = result.successCount > 0;
+      pushFailureReason = result.reason ?? (result.failureCount > 0 ? "all_devices_rejected" : "no_registered_device");
     } catch (error) {
-      console.error("[notifications] Daily push failed:", userDoc.id, error);
+      pushFailureReason = "push_exception";
+      console.error("[notifications] Weekly retention push failed:", userDoc.id, error);
     }
+
+    if (pushAccepted) {
+      pushAcceptedDevices += pushSuccessCount;
+      await recordUserCommunication(userDoc.id, {
+        channel: "push",
+        status: "sent",
+        source: "automatic",
+        eventKey: "weekly-retention-push-" + weekKey,
+        templateId: "weekly_retention",
+        subject: title,
+        message,
+        recipient: String(user.email ?? ""),
+        recipientName: String(user.name ?? ""),
+        notificationId: notificationRef.id,
+        pushSuccessCount,
+        pushFailureCount,
+      }).catch((error) => console.error("[notifications] Weekly push history error:", error));
+    } else {
+      pushNotAccepted++;
+      await recordUserCommunication(userDoc.id, {
+        channel: "push",
+        status: "failed",
+        source: "automatic",
+        eventKey: "weekly-retention-push-" + weekKey,
+        templateId: "weekly_retention",
+        subject: title,
+        message,
+        recipient: String(user.email ?? ""),
+        recipientName: String(user.name ?? ""),
+        notificationId: notificationRef.id,
+        pushSuccessCount,
+        pushFailureCount,
+        deliveryReason: pushFailureReason,
+      }).catch((error) => console.error("[notifications] Weekly push failure history error:", error));
+
+      const email = String(user.email ?? "").trim();
+      const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+      let emailSent = false;
+      let emailFailureReason = validEmail ? "resend_rejected" : "missing_email_address";
+      if (validEmail) {
+        try {
+          emailSent = await sendRetentionEmail({
+            to: email,
+            name: String(user.name ?? ""),
+            campaignTitle: title,
+            message,
+            offer: {
+              serviceName: offer.service,
+              serviceCode: offer.serviceCode,
+              countryCode: String(offer.countryId),
+              countryName: offer.country,
+              price: offer.price,
+            },
+          });
+        } catch (error) {
+          console.error("[notifications] Weekly retention email fallback failed:", userDoc.id, error);
+          emailFailureReason = "email_exception";
+        }
+      }
+      if (emailSent) emailFallbackSent++;
+      else emailFallbackFailed++;
+
+      await recordUserCommunication(userDoc.id, {
+        channel: "email",
+        status: emailSent ? "sent" : "failed",
+        source: "automatic",
+        eventKey: "weekly-retention-email-" + weekKey,
+        templateId: "weekly_retention_push_fallback",
+        subject: "Secours e-mail : " + title,
+        message: emailSent ? message : "L'envoi push n'a pas été accepté. Le secours e-mail n'a pas abouti.",
+        recipient: email,
+        recipientName: String(user.name ?? ""),
+        notificationId: notificationRef.id,
+        deliveryReason: emailSent ? "push_not_accepted" : emailFailureReason,
+      }).catch((error) => console.error("[notifications] Weekly email fallback history error:", error));
+
+      await notificationRef.set({
+        emailFallbackStatus: emailSent ? "sent" : "failed",
+        emailFallbackSentAt: emailSent ? new Date().toISOString() : null,
+        emailFallbackReason: emailSent ? null : emailFailureReason,
+      }, { merge: true });
+    }
+
+    await notificationRef.set({
+      pushAccepted,
+      pushSuccessCount,
+      pushFailureCount,
+      pushFailureReason: pushAccepted ? null : pushFailureReason,
+      deliveryChannel: pushAccepted ? "push" : (emailFallbackSent > 0 ? "email" : "in_app"),
+      deliveryStatus: pushAccepted ? "push_accepted" : (emailFallbackSent > 0 ? "email_fallback_sent" : "fallback_failed"),
+      deliveryUpdatedAt: new Date().toISOString(),
+    }, { merge: true });
   };
 
   for (let index = 0; index < users.docs.length; index += 10) {
@@ -354,18 +585,32 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
     for (const result of results) {
       if (result.status === "rejected") {
         errorCount++;
-        console.error("[notifications] Daily notification processing failed:", result.reason);
+        console.error("[notifications] Weekly retention processing failed:", result.reason);
       }
     }
   }
 
   if (users.docs.length && errorCount === 0) {
-    await jobRef.set({ lastUserId: users.docs[users.docs.length - 1].id, lastRunAt: nowIso, lastRunDate: today }, { merge: true });
+    await jobRef.set({ lastUserId: users.docs[users.docs.length - 1].id, lastRunAt: nowIso, lastRunDate: today, lastRunWeek: weekKey }, { merge: true });
   } else if (users.empty) {
-    await jobRef.set({ lastRunAt: nowIso, lastRunDate: today }, { merge: true });
+    await jobRef.set({ lastRunAt: nowIso, lastRunDate: today, lastRunWeek: weekKey }, { merge: true });
   }
 
-  res.json({ ok: true, date: today, candidates: users.size, inAppCreated, pushSent, skipped: skippedCount, errors: errorCount, pricesAvailable: Boolean(prices) });
+  res.json({
+    ok: true,
+    date: today,
+    week: weekKey,
+    candidates: users.size,
+    inAppCreated,
+    pushAcceptedDevices,
+    pushNotAccepted,
+    emailFallbackSent,
+    emailFallbackFailed,
+    skipped: skippedCount,
+    errors: errorCount,
+    pricesAvailable: Boolean(prices),
+    retentionLimit: "one campaign per calendar week, at least six days apart",
+  });
 });
 /* Accusés de réception push, liés à une clé aléatoire temporaire. */
 router.post("/push-receipt",async(req:Request,res:Response)=>{
