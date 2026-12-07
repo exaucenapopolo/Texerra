@@ -210,11 +210,7 @@ type RetentionOffer = {
 
 function pickOffer(prices: any, orders: any[], excludedOfferKeys: Set<string>, seed: string): RetentionOffer | null {
   const available: RetentionOffer[] = [];
-  const cutoff = Date.now() - 45 * 24 * 60 * 60 * 1000;
-  const recentOrders = orders.filter((order) => {
-    const createdAt = order.createdAt?.toDate ? order.createdAt.toDate().getTime() : new Date(order.createdAt ?? 0).getTime();
-    return Number.isFinite(createdAt) && createdAt >= cutoff;
-  });
+  const recentOrders = orders;
   const purchasedPairs = new Set<string>();
   const purchasedServices = new Set<string>();
   const purchasedCountries = new Set<string>();
@@ -468,6 +464,8 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
     let pushSuccessCount = 0;
     let pushFailureCount = 0;
     let pushAccepted = false;
+    let pushReceiptKey: string | undefined;
+    let emailFallbackAccepted = false;
     let pushFailureReason = "push_not_accepted";
     try {
       const result = await sendUserPush(userDoc.id, {
@@ -480,6 +478,7 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
       });
       pushSuccessCount = result.successCount;
       pushFailureCount = result.failureCount;
+      pushReceiptKey = result.receiptKey;
       pushAccepted = result.successCount > 0;
       pushFailureReason = result.reason ?? (result.failureCount > 0 ? "all_devices_rejected" : "no_registered_device");
     } catch (error) {
@@ -502,6 +501,7 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
         notificationId: notificationRef.id,
         pushSuccessCount,
         pushFailureCount,
+        ...(pushReceiptKey ? { pushReceiptKey } : {}),
       }).catch((error) => console.error("[notifications] Weekly push history error:", error));
     } else {
       pushNotAccepted++;
@@ -545,6 +545,7 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
           emailFailureReason = "email_exception";
         }
       }
+      emailFallbackAccepted = emailSent;
       if (emailSent) emailFallbackSent++;
       else emailFallbackFailed++;
 
@@ -574,8 +575,8 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
       pushSuccessCount,
       pushFailureCount,
       pushFailureReason: pushAccepted ? null : pushFailureReason,
-      deliveryChannel: pushAccepted ? "push" : (emailFallbackSent > 0 ? "email" : "in_app"),
-      deliveryStatus: pushAccepted ? "push_accepted" : (emailFallbackSent > 0 ? "email_fallback_sent" : "fallback_failed"),
+      deliveryChannel: pushAccepted ? "push" : (emailFallbackAccepted ? "email" : "in_app"),
+      deliveryStatus: pushAccepted ? "push_accepted" : (emailFallbackAccepted ? "email_fallback_sent" : "fallback_failed"),
       deliveryUpdatedAt: new Date().toISOString(),
     }, { merge: true });
   };
