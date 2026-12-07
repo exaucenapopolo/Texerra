@@ -732,7 +732,7 @@ export async function sendRetentionEmail(opts: {
     logger.warn("RESEND_API_KEY not set; retention fallback email skipped");
     return false;
   }
-  const first = escapeHtml((opts.name || "Bonjour").trim().split(/\\s+/)[0]);
+  const first = escapeHtml((opts.name || "Bonjour").trim().split(/\s+/)[0]);
   const campaignTitle = escapeHtml(opts.campaignTitle || "Une option à découvrir sur Texerra");
   const campaignMessage = escapeHtml(opts.message || "Découvrez les numéros et services actuellement disponibles dans le catalogue Texerra.");
   let offerBlock = "";
