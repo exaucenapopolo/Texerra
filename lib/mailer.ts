@@ -762,5 +762,5 @@ export async function sendRetentionEmail(opts: {
     '<div style="margin-top:8px;">' + btn("Explorer les numéros disponibles →", SITE_URL + "/order") + '</div>'
   ].filter(Boolean).join("\n");
   const text = "Bonjour " + (opts.name || "") + ",\n\n" + opts.campaignTitle + "\n" + opts.message + plainOffer + "\nConsulter les disponibilités : " + SITE_URL + "/order\n\nVous recevez cet e-mail parce que les communications de rétention sont activées dans votre compte Texerra.";
-  return _send(opts.to, subject, shell(campaignTitle, "retention", body, SITE_URL + "/order"), text);
+  return _send(opts.to, subject, shell(campaignTitle, "retention", body), text);
 }
