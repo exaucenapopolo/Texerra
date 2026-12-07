@@ -317,6 +317,7 @@ router.post("/push-token", requireAuth, async (req, res) => {
     }, { merge: true });
     await userRef.set({
       notificationPreferences: { pushEnabled: true },
+      lastPushTokenAt: now,
       updatedAt: now,
     }, { merge: true });
     res.json({ ok: true, registered: true });
