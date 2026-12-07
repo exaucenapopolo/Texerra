@@ -9,7 +9,7 @@ export interface UserCommunicationEntry {
   source?: "automatic" | "manual"; subject: string; message?: string;
   recipient?: string; recipientName?: string; templateId?: string; eventKey?: string;
   notificationId?: string; orderId?: string; topupId?: string;
-  providerMessageId?: string | null; pushSuccessCount?: number; pushFailureCount?: number;
+  providerMessageId?: string | null; pushSuccessCount?: number; pushFailureCount?: number; deliveryReason?: string;
   pushReceiptKey?: string; duplicateOverride?: boolean; createdAt?: string;
 }
 export function notificationDateKey(date: Date = new Date()): string {
@@ -57,7 +57,7 @@ export async function recordUserCommunication(userId:string,entry:UserCommunicat
     ...(entry.notificationId?{notificationId:entry.notificationId}:{}),
     ...(entry.orderId?{orderId:entry.orderId}:{}),...(entry.topupId?{topupId:entry.topupId}:{}),
     ...(entry.providerMessageId?{resendId:entry.providerMessageId}:{}),
-    ...(entry.duplicateOverride?{duplicateOverride:true}:{}),...(receiptId?{pushReceiptId:receiptId}:{}),
+    ...(entry.duplicateOverride?{duplicateOverride:true}:{}),...(entry.deliveryReason?{deliveryReason:String(entry.deliveryReason).slice(0,180)}:{}),...(receiptId?{pushReceiptId:receiptId}:{}),
     ...(entry.pushSuccessCount!==undefined?{pushSuccessCount:entry.pushSuccessCount}:{}),
     ...(entry.pushFailureCount!==undefined?{pushFailureCount:entry.pushFailureCount}:{}),
     createdAt,dateKey,userId,
