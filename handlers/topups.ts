@@ -13,6 +13,7 @@ import * as requireAuthModule from "../lib/requireAuth.js";
 import { sendTopupEmail } from "../lib/mailer.js";
 import { recordUserCommunication } from "../lib/user-communication-history.js";
 import { sendUserPush } from "../lib/push-notifications.js";
+import { getCurrency } from "../src/lib/currencies.js";
 
 const router = Router();
 
@@ -76,6 +77,264 @@ function getServerUrl(): string {
 }
 
 const PAYMENT_FEE_RATE = 1.015;
+
+const ASHTECH_API_BASE_URL = "https://ashtechpay.top";
+const ASHTECH_MERCHANT_USER_ID = "ASHTECH63564017";
+const PAYMENT_AVAILABILITY_REF = () => firestoreDb.collection("platformSettings").doc("paymentMethods");
+const PAYMENT_METHOD_CATALOG = {
+  payment_mobile_money: {
+    label: "Mobile Money (AccountPe)",
+    message: "Le paiement Mobile Money est temporairement indisponible.",
+  },
+  payment_card: {
+    label: "Carte bancaire / PayPal (NelsiusPay)",
+    message: "Le paiement par carte bancaire et PayPal est temporairement indisponible.",
+  },
+  payment_ashtech: {
+    label: "AshTech Pay",
+    message: "AshTech Pay est temporairement en maintenance.",
+  },
+} as const;
+
+type PaymentAvailabilityKey = keyof typeof PAYMENT_METHOD_CATALOG;
+type PaymentAvailabilityItem = { key: PaymentAvailabilityKey; label: string; enabled: boolean; message: string };
+
+function normalizePaymentAvailability(raw: any = {}) {
+  const source = raw.items && typeof raw.items === "object" ? raw.items : {};
+  const items = {} as Record<PaymentAvailabilityKey, PaymentAvailabilityItem>;
+  for (const key of Object.keys(PAYMENT_METHOD_CATALOG) as PaymentAvailabilityKey[]) {
+    const saved = source[key] && typeof source[key] === "object" ? source[key] : {};
+    const customMessage = typeof saved.message === "string" ? saved.message.trim().slice(0, 250) : "";
+    items[key] = {
+      key,
+      label: PAYMENT_METHOD_CATALOG[key].label,
+      enabled: saved.enabled !== false,
+      message: customMessage || PAYMENT_METHOD_CATALOG[key].message,
+    };
+  }
+  return items;
+}
+
+async function readPaymentAvailability() {
+  const snap = await PAYMENT_AVAILABILITY_REF().get();
+  return normalizePaymentAvailability(snap.exists ? snap.data() : {});
+}
+
+async function assertPaymentMethodEnabled(key: PaymentAvailabilityKey) {
+  const items = await readPaymentAvailability();
+  const item = items[key];
+  if (!item.enabled) {
+    const error = new Error(item.message || PAYMENT_METHOD_CATALOG[key].message) as Error & { maintenance?: boolean };
+    error.maintenance = true;
+    throw error;
+  }
+}
+
+let ashtechCountriesCache: { expiresAt: number; countries: Array<{ code: string; name: string; currency: string; operators: string[] }> } = {
+  expiresAt: 0,
+  countries: [],
+};
+
+function getAshtechApiKey(): string {
+  const key = process.env.ASTECH_API;
+  if (!key) throw new Error("La variable ASTECH_API est absente de la configuration serveur.");
+  return key;
+}
+
+function ashtechWebhookSecretMatches(provided: unknown): boolean {
+  const expected = process.env.ASHTECH_WEBHOOK_SECRET;
+  if (!expected || !provided) return false;
+  const a = Buffer.from(String(provided), "utf8");
+  const b = Buffer.from(String(expected), "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+async function callAshtechPay(endpoint: string, method = "GET", body: unknown = null): Promise<{ ok: boolean; status: number; data: any }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(ASHTECH_API_BASE_URL + endpoint, {
+      method,
+      headers: {
+        Authorization: "Bearer " + getAshtechApiKey(),
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: controller.signal,
+    });
+    const raw = await response.text();
+    let data: any;
+    try { data = raw ? JSON.parse(raw) : {}; }
+    catch { data = { message: raw || "Réponse AshTech Pay invalide." }; }
+    return { ok: response.ok, status: response.status, data };
+  } catch (error: any) {
+    if (error?.name === "AbortError") throw new Error("Délai dépassé lors de la communication avec AshTech Pay.");
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function unwrapAshtechData(payload: any): any {
+  return payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data)
+    ? payload.data
+    : payload || {};
+}
+
+async function getAshtechCountries() {
+  if (ashtechCountriesCache.expiresAt > Date.now() && ashtechCountriesCache.countries.length) {
+    return ashtechCountriesCache.countries;
+  }
+  const response = await callAshtechPay("/v1/countries", "GET");
+  if (!response.ok) throw new Error(response.data?.message || response.data?.error || "Impossible de charger les pays AshTech Pay.");
+  const raw = Array.isArray(response.data)
+    ? response.data
+    : (Array.isArray(response.data?.data) ? response.data.data : (Array.isArray(response.data?.countries) ? response.data.countries : []));
+  const countries = raw.map((row: any) => ({
+    code: String(row.code || row.country_code || "").trim().toUpperCase(),
+    name: String(row.name || row.country_name || row.code || "").trim(),
+    currency: String(row.currency || "").trim().toUpperCase(),
+    operators: Array.isArray(row.operators)
+      ? row.operators.map((op: any) => String(typeof op === "string" ? op : (op.name || op.operator || "")).trim()).filter(Boolean)
+      : [],
+  })).filter((row: any) => row.code && row.name && row.currency && row.operators.length);
+  if (!countries.length) throw new Error("AshTech Pay ne retourne actuellement aucun pays ou opérateur disponible.");
+  ashtechCountriesCache = { countries, expiresAt: Date.now() + 10 * 60 * 1000 };
+  return countries;
+}
+
+function normalizeAshtechStatus(value: unknown): "completed" | "failed" | "pending" | "otp_required" {
+  const status = String(value || "").trim().toLowerCase();
+  if (["success", "completed", "successful", "paid", "confirmed"].includes(status)) return "completed";
+  if (["failed", "expired", "cancelled", "canceled", "rejected", "declined"].includes(status)) return "failed";
+  if (["otp_required", "otp-required", "otp"].includes(status)) return "otp_required";
+  return "pending";
+}
+
+function getAshtechCurrencyRate(currency: string): number {
+  const info = getCurrency(currency);
+  const rate = Number(info?.rateFromEur);
+  if (!Number.isFinite(rate) || rate <= 0) throw new Error("Le taux de conversion Texerra n’est pas configuré pour " + currency + ".");
+  return rate;
+}
+
+async function applyAshtechProviderStatus(topup: any, providerData: any, fallbackNetAmount: unknown = null): Promise<"completed" | "failed" | "pending" | "otp_required"> {
+  const normalized = normalizeAshtechStatus(providerData?.status);
+  const topupRef = firestoreDb.collection("topups").doc(String(topup.id));
+  if (normalized === "pending" || normalized === "otp_required") {
+    let safeStatus: "pending" | "otp_required" | "completed" | "failed" = normalized;
+    await firestoreDb.runTransaction(async (transaction) => {
+      const snap = await transaction.get(topupRef);
+      if (!snap.exists) throw new Error("Recharge AshTech introuvable.");
+      const current = snap.data() || {};
+      if (current.status === "completed" || current.status === "failed") {
+        safeStatus = current.status;
+        return;
+      }
+      transaction.update(topupRef, {
+        status: normalized,
+        lastCheckedAt: new Date().toISOString(),
+        ...(providerData?.message ? { providerMessage: String(providerData.message).slice(0, 300) } : {}),
+      });
+    });
+    return safeStatus;
+  }
+
+  if (normalized === "failed") {
+    let changed = false;
+    await firestoreDb.runTransaction(async (transaction) => {
+      changed = false;
+      const snap = await transaction.get(topupRef);
+      if (!snap.exists) return;
+      const current = snap.data() || {};
+      if (current.status === "completed" || current.status === "failed") return;
+      transaction.update(topupRef, {
+        status: "failed",
+        failedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        failureReason: String(providerData?.message || providerData?.reason || "Paiement refusé ou expiré chez AshTech Pay.").slice(0, 300),
+      });
+      changed = true;
+    });
+    const finalDoc = await topupRef.get();
+    if (changed && finalDoc.data()?.status === "failed") {
+      const data = { id: finalDoc.id, ...finalDoc.data(), name: topup.name, email: topup.email };
+      await notifyTopupStatus(data, "failed");
+      const userDoc = await firestoreDb.collection("users").doc(String(topup.userId)).get();
+      if (userDoc.exists && userDoc.data()?.email) await sendTopupEmailWithHistory(data, userDoc.data(), "failed");
+    }
+    return finalDoc.data()?.status === "completed" ? "completed" : "failed";
+  }
+
+  const remoteId = String(providerData?.transaction_id || providerData?.id || topup.ashtechTransactionId || "").trim();
+  if (!remoteId) throw new Error("AshTech n’a pas fourni d’identifiant de transaction vérifiable.");
+  if (topup.ashtechTransactionId && String(topup.ashtechTransactionId) !== remoteId) {
+    throw new Error("L’identifiant de transaction AshTech ne correspond pas à la recharge enregistrée.");
+  }
+  const currency = String(providerData?.currency || topup.providerCurrency || "").trim().toUpperCase();
+  if (!currency || currency !== String(topup.providerCurrency || "").toUpperCase()) {
+    throw new Error("La devise confirmée par AshTech ne correspond pas à la devise demandée.");
+  }
+  const grossRaw = providerData?.total_amount;
+  if (grossRaw != null && Number.isFinite(Number(grossRaw)) &&
+      Math.round(Number(grossRaw)) !== Math.round(Number(topup.providerAmount))) {
+    throw new Error("Le montant brut confirmé par AshTech ne correspond pas au montant demandé.");
+  }
+  const netRaw = providerData?.credited_amount != null
+    ? providerData.credited_amount
+    : (fallbackNetAmount != null ? fallbackNetAmount : providerData?.amount);
+  const netAmount = Number(netRaw);
+  if (!Number.isFinite(netAmount) || netAmount <= 0) {
+    throw new Error("Le montant net après frais est absent de la confirmation AshTech.");
+  }
+  const creditedEur = Number((netAmount / getAshtechCurrencyRate(currency)).toFixed(4));
+  if (!Number.isFinite(creditedEur) || creditedEur <= 0) throw new Error("Le montant net converti en euros est invalide.");
+
+  let creditedNow = false;
+  await firestoreDb.runTransaction(async (transaction) => {
+    creditedNow = false;
+    const freshTopup = await transaction.get(topupRef);
+    if (!freshTopup.exists) throw new Error("Recharge AshTech introuvable.");
+    const current = freshTopup.data() || {};
+    if (current.status === "completed" || current.creditedAt) return;
+    if (current.status === "failed") return;
+    if (String(current.userId) !== String(topup.userId)) throw new Error("Le propriétaire de la recharge ne correspond pas.");
+    const userRef = firestoreDb.collection("users").doc(String(topup.userId));
+    const userDoc = await transaction.get(userRef);
+    const balanceBefore = userDoc.exists ? Number(userDoc.data()?.balance ?? 0) : 0;
+    const newBalance = Number((balanceBefore + creditedEur).toFixed(4));
+    if (userDoc.exists) transaction.update(userRef, { balance: newBalance.toFixed(4), updatedAt: new Date().toISOString() });
+    else transaction.set(userRef, { balance: newBalance.toFixed(4), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    transaction.update(topupRef, {
+      status: "completed",
+      amountEur: creditedEur.toFixed(4),
+      amountEurNum: creditedEur,
+      requestedAmountEur: current.requestedAmountEur ?? current.amountEur,
+      netProviderAmount: netAmount,
+      grossProviderAmount: grossRaw == null ? Number(current.providerAmount) : Number(grossRaw),
+      providerCurrency: currency,
+      ashtechTransactionId: remoteId,
+      creditedAt: new Date().toISOString(),
+      completedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      newBalanceAfterCredit: newBalance,
+      providerResponse: JSON.stringify(providerData || {}).slice(0, 2000),
+    });
+    creditedNow = true;
+  });
+
+  if (creditedNow) {
+    const fresh = await topupRef.get();
+    const data = { id: fresh.id, ...fresh.data(), name: topup.name, email: topup.email };
+    await notifyTopupStatus(data, "completed");
+    const userDoc = await firestoreDb.collection("users").doc(String(topup.userId)).get();
+    if (userDoc.exists && userDoc.data()?.email) await sendTopupEmailWithHistory(data, userDoc.data(), "credited");
+  }
+  const result = await topupRef.get();
+  return result.data()?.status === "completed" ? "completed" : "failed";
+}
+
 
 /** Marques de paiement carte acceptées (métadonnée UX uniquement) */
 const ALLOWED_BRANDS = ["visa", "mastercard", "paypal"] as const;
@@ -195,6 +454,242 @@ function isAuthorizedTopupSchedule(req: any): boolean {
   return Boolean(secret && req.headers.authorization === "Bearer " + secret);
 }
 
+router.get("/availability", async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  try {
+    const items = await readPaymentAvailability();
+    res.json({ items });
+  } catch (error) {
+    console.error("[topups] Payment availability read error:", error);
+    res.status(503).json({ error: "Impossible de charger les moyens de paiement." });
+  }
+});
+
+router.get("/ashtech/countries", requireAuth, async (_req, res) => {
+  try {
+    const countries = await getAshtechCountries();
+    res.json({ countries });
+  } catch (error: any) {
+    console.error("[AshTech Pay] Countries:", error);
+    res.status(502).json({ error: error?.message || "Pays AshTech Pay indisponibles." });
+  }
+});
+
+router.post("/ashtech/checkout", requireAuth, async (req, res) => {
+  const userId = (req as any).userId as string;
+  let createdTopupRef: any = null;
+  try {
+    await assertPaymentMethodEnabled("payment_ashtech");
+    if (!process.env.ASHTECH_WEBHOOK_SECRET) {
+      res.status(503).json({ error: "Le secret webhook AshTech manque dans la configuration serveur." });
+      return;
+    }
+    const amountEur = Number(req.body?.amountEur);
+    const name = String(req.body?.name || "").trim().slice(0, 120);
+    const email = String(req.body?.email || "").trim().toLowerCase().slice(0, 180);
+    const mobile = String(req.body?.mobile || "").replace(/[^0-9]/g, "");
+    const countryIso = String(req.body?.countryIso || "").trim().toUpperCase();
+    const operator = String(req.body?.operator || "").trim();
+    if (!Number.isFinite(amountEur) || amountEur < 0.5 || amountEur > 500) {
+      res.status(400).json({ error: "Montant invalide (min 0,50 €, max 500 €)." });
+      return;
+    }
+    if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || mobile.length < 7 || mobile.length > 15 || !countryIso || !operator) {
+      res.status(400).json({ error: "Nom, email, téléphone, pays et opérateur sont requis." });
+      return;
+    }
+    const countries = await getAshtechCountries();
+    const country = countries.find((item: any) => item.code === countryIso);
+    if (!country || !country.operators.includes(operator)) {
+      res.status(400).json({ error: "Pays ou opérateur non pris en charge par AshTech Pay." });
+      return;
+    }
+    const rate = getAshtechCurrencyRate(country.currency);
+    const providerAmount = Math.ceil(amountEur * rate * PAYMENT_FEE_RATE);
+    const topupId = crypto.randomUUID();
+    const reference = "TEX-AST-" + Date.now() + "-" + crypto.randomBytes(4).toString("hex").toUpperCase();
+    const topupRef = firestoreDb.collection("topups").doc(topupId);
+    createdTopupRef = topupRef;
+    const notifyUrl = getAppBaseUrl() + "/api/topups/ashtech/webhook?token=" + encodeURIComponent(process.env.ASHTECH_WEBHOOK_SECRET);
+    const topupData = {
+      id: topupId, userId, name, email,
+      amountEur: amountEur.toFixed(4), amountEurNum: amountEur, requestedAmountEur: amountEur,
+      provider: "ashtechpay", method: "ashtechpay",
+      providerAmount, providerCurrency: country.currency,
+      countryIso, countryName: country.name, operator, mobile,
+      reference, externalId: reference,
+      status: "pending",
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    };
+    await topupRef.set(topupData);
+    const response = await callAshtechPay("/v1/collect", "POST", {
+      user_id: ASHTECH_MERCHANT_USER_ID,
+      amount: providerAmount,
+      currency: country.currency,
+      phone: mobile,
+      operator,
+      country_code: countryIso,
+      reference,
+      notify_url: notifyUrl,
+    });
+
+    if (response.status === 400 && String(response.data?.error || "").toLowerCase() === "otp_required") {
+      const providerReference = String(response.data?.reference || "").trim();
+      if (!providerReference) throw new Error("AshTech demande un OTP sans fournir la référence nécessaire à la reprise.");
+      await topupRef.set({
+        status: "otp_required",
+        providerReference,
+        ussdCode: response.data?.ussd_code || null,
+        providerMessage: response.data?.message || "Un code de validation est requis.",
+        providerResponse: JSON.stringify(response.data).slice(0, 2000),
+        updatedAt: new Date().toISOString(),
+      }, { merge: true });
+      res.json({ topupId, status: "otp_required", providerMessage: response.data?.message || "Un code OTP est requis.", ussdCode: response.data?.ussd_code || null });
+      return;
+    }
+    if (!response.ok) throw new Error(response.data?.message || response.data?.error || "AshTech Pay a refusé la demande.");
+    const data = unwrapAshtechData(response.data);
+    const transactionId = String(data.transaction_id || data.id || "").trim();
+    if (!transactionId) throw new Error("AshTech Pay n’a pas retourné d’identifiant de transaction.");
+    const flow = String(data.flow || "").toLowerCase() === "wave" ? "wave" : "ussd_push";
+    await topupRef.set({
+      status: "pending",
+      ashtechTransactionId: transactionId,
+      providerReference: data.reference || reference,
+      flow,
+      waveUrl: data.wave_url || null,
+      paymentUrl: data.wave_url || null,
+      providerResponse: JSON.stringify(data).slice(0, 2000),
+      updatedAt: new Date().toISOString(),
+    }, { merge: true });
+    res.json({ topupId, status: "pending", provider: "ashtechpay", flow, waveUrl: data.wave_url || null, message: flow === "wave" ? "Ouvrez le lien Wave pour terminer le paiement." : "Validez la demande sur votre téléphone." });
+  } catch (error: any) {
+    console.error("[AshTech Pay] Checkout:", error);
+    if (createdTopupRef) {
+      await createdTopupRef.set({
+        status: "failed",
+        failureReason: String(error?.message || "Impossible d'initier le paiement AshTech.").slice(0, 300),
+        failedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }, { merge: true }).catch((saveError: unknown) => console.error("[AshTech Pay] Failed-init record update:", saveError));
+    }
+    res.status(error?.maintenance ? 503 : 502).json({ error: error?.message || "Impossible d'initier le paiement AshTech." });
+  }
+});
+
+router.post("/ashtech/otp", requireAuth, async (req, res) => {
+  const userId = (req as any).userId as string;
+  const topupId = String(req.body?.topupId || "").trim();
+  const otp = String(req.body?.otp || "").trim();
+  if (!topupId || !/^[0-9]{3,10}$/.test(otp)) {
+    res.status(400).json({ error: "Référence et code OTP valide requis." });
+    return;
+  }
+  try {
+    const topupRef = firestoreDb.collection("topups").doc(topupId);
+    const snap = await topupRef.get();
+    if (!snap.exists || snap.data()?.userId !== userId) {
+      res.status(404).json({ error: "Recharge introuvable." });
+      return;
+    }
+    const topup = { id: snap.id, ...snap.data() } as any;
+    if (topup.provider !== "ashtechpay" || topup.status !== "otp_required" || !topup.providerReference) {
+      res.status(409).json({ error: "Cette recharge n’attend pas de code OTP." });
+      return;
+    }
+    const response = await callAshtechPay("/v1/collect", "POST", {
+      user_id: ASHTECH_MERCHANT_USER_ID,
+      amount: Number(topup.providerAmount),
+      currency: topup.providerCurrency,
+      phone: topup.mobile,
+      operator: topup.operator,
+      country_code: topup.countryIso,
+      otp,
+      reference: topup.providerReference,
+      notify_url: getAppBaseUrl() + "/api/topups/ashtech/webhook?token=" + encodeURIComponent(process.env.ASHTECH_WEBHOOK_SECRET || ""),
+    });
+    if (!response.ok) {
+      if (String(response.data?.error || "").toLowerCase() === "otp_required") {
+        await topupRef.set({ providerMessage: response.data?.message || "Code OTP incorrect ou validation supplémentaire requise.", ussdCode: response.data?.ussd_code || topup.ussdCode || null, updatedAt: new Date().toISOString() }, { merge: true });
+      }
+      res.status(response.status >= 500 ? 502 : 400).json({ error: response.data?.message || response.data?.error || "Le code OTP a été refusé." });
+      return;
+    }
+    const data = unwrapAshtechData(response.data);
+    const transactionId = String(data.transaction_id || data.id || "").trim();
+    if (!transactionId) throw new Error("AshTech Pay n’a pas retourné d’identifiant après validation OTP.");
+    const flow = String(data.flow || "").toLowerCase() === "wave" ? "wave" : "ussd_push";
+    await topupRef.set({
+      status: "pending", ashtechTransactionId: transactionId,
+      providerReference: data.reference || topup.providerReference,
+      flow, waveUrl: data.wave_url || null, paymentUrl: data.wave_url || null,
+      otpSubmittedAt: new Date().toISOString(),
+      providerResponse: JSON.stringify(data).slice(0, 2000), updatedAt: new Date().toISOString(),
+    }, { merge: true });
+    res.json({ success: true, status: "pending", flow, waveUrl: data.wave_url || null, message: flow === "wave" ? "Ouvrez le lien Wave pour terminer le paiement." : "Code accepté. Validez la demande sur votre téléphone." });
+  } catch (error: any) {
+    console.error("[AshTech Pay] OTP:", error);
+    res.status(502).json({ error: error?.message || "Erreur pendant la validation OTP." });
+  }
+});
+
+router.post("/ashtech/webhook", async (req, res) => {
+  const provided = req.query.token || req.headers["x-ashtech-webhook-secret"];
+  if (!ashtechWebhookSecretMatches(provided)) {
+    res.status(401).json({ received: false, error: "Webhook non authentifié." });
+    return;
+  }
+  const reference = String(req.body?.reference || "").trim();
+  const transactionId = String(req.body?.transaction_id || "").trim();
+  if (!reference && !transactionId) {
+    res.status(200).json({ received: true, ignored: true });
+    return;
+  }
+  try {
+    let snap;
+    if (reference) {
+      const direct = await firestoreDb.collection("topups").where("reference", "==", reference).limit(1).get();
+      snap = direct;
+    } else {
+      snap = await firestoreDb.collection("topups").where("ashtechTransactionId", "==", transactionId).limit(1).get();
+    }
+    if (snap.empty) {
+      res.status(200).json({ received: true, ignored: true });
+      return;
+    }
+    const doc = snap.docs[0];
+    const topup = { id: doc.id, ...doc.data() } as any;
+    if (topup.provider !== "ashtechpay") {
+      res.status(200).json({ received: true, ignored: true });
+      return;
+    }
+    const event = String(req.body?.event || "").toLowerCase();
+    if (event === "payment.failed") {
+      const finalStatus = await applyAshtechProviderStatus(topup, {
+        status: "failed",
+        message: req.body?.message || "Paiement refusé ou annulé chez AshTech Pay.",
+      });
+      res.status(200).json({ received: true, status: finalStatus });
+      return;
+    }
+    const remoteId = transactionId || String(topup.ashtechTransactionId || "");
+    if (!remoteId) {
+      res.status(200).json({ received: true, deferred: true });
+      return;
+    }
+    const response = await callAshtechPay("/v1/transaction/" + encodeURIComponent(remoteId), "GET");
+    if (!response.ok) {
+      res.status(200).json({ received: true, deferred: true });
+      return;
+    }
+    const finalStatus = await applyAshtechProviderStatus(topup, unwrapAshtechData(response.data), req.body?.amount);
+    res.status(200).json({ received: true, status: finalStatus });
+  } catch (error) {
+    console.error("[AshTech Pay] Webhook:", error);
+    res.status(200).json({ received: true, deferred: true });
+  }
+});
+
 router.post("/scheduled/status-poll", async (req, res) => {
   if (!isAuthorizedTopupSchedule(req)) { res.status(401).json({ error: "Unauthorized" }); return; }
 
@@ -235,6 +730,14 @@ router.post("/scheduled/status-poll", async (req, res) => {
       } else if (details.status === "failed") {
         if (await atomicFail(topup.id)) finalStatus = "failed";
       }
+    } else if (topup.provider === "ashtechpay") {
+      const transactionId = String(topup.ashtechTransactionId || "");
+      if (!transactionId) return;
+      const response = await callAshtechPay("/v1/transaction/" + encodeURIComponent(transactionId), "GET");
+      checked++;
+      if (!response.ok) throw new Error(response.data?.message || "AshTech Pay status request failed.");
+      const ashtechStatus = await applyAshtechProviderStatus(topup, unwrapAshtechData(response.data));
+      if (ashtechStatus === "completed" || ashtechStatus === "failed") finalStatus = ashtechStatus;
     } else if (topup.provider === "accountpe") {
       const transactionId = String(topup.externalId ?? "");
       if (!transactionId) return;
@@ -248,6 +751,10 @@ router.post("/scheduled/status-poll", async (req, res) => {
     }
 
     if (!finalStatus) return;
+    if (topup.provider === "ashtechpay") {
+      if (finalStatus === "completed") completedCount++; else failedCount++;
+      return;
+    }
     const latest = await firestoreDb.collection("topups").doc(topup.id).get();
     const currentTopup = { id: latest.id, ...latest.data(), name: topup.name, email: topup.email };
     await notifyTopupStatus(currentTopup, finalStatus);
@@ -390,6 +897,11 @@ router.post("/", requireAuth, async (req, res) => {
     brand?: string;
   };
 
+  if (paymentMethod !== "card" && paymentMethod !== "mobile_money") {
+    res.status(400).json({ error: "Moyen de paiement invalide." });
+    return;
+  }
+
   if (!amountEur || amountEur < 0.5 || amountEur > 500) {
     res
       .status(400)
@@ -419,6 +931,8 @@ router.post("/", requireAuth, async (req, res) => {
    * CARTE / PAYPAL → NelsiusPay
    * ═══════════════════════════════════════════════════════════════ */
   if (paymentMethod === "card") {
+    try { await assertPaymentMethodEnabled("payment_card"); }
+    catch (error: any) { res.status(error?.maintenance ? 503 : 503).json({ error: error?.message || "Le paiement par carte est momentanément indisponible." }); return; }
     const topupId = crypto.randomUUID();
     const reference = `TEX-NELSIUS-${Date.now()}-${crypto
       .randomBytes(4)
@@ -485,6 +999,9 @@ router.post("/", requireAuth, async (req, res) => {
   /* ═══════════════════════════════════════════════════════════════
    * MOBILE MONEY → AccountPe (inchangé)
    * ═══════════════════════════════════════════════════════════════ */
+
+  try { await assertPaymentMethodEnabled("payment_mobile_money"); }
+  catch (error: any) { res.status(503).json({ error: error?.message || "Le paiement Mobile Money est momentanément indisponible." }); return; }
 
   const currencyInfo = BUYER_CURRENCY[isoRaw];
   if (!currencyInfo) {
@@ -902,6 +1419,23 @@ router.get("/:id/status", requireAuth, async (req, res) => {
     (topup.status === "pending" || force) && !!topup.externalId;
 
   if (shouldCheck) {
+    if (topup.provider === "ashtechpay") {
+      try {
+        if (!topup.ashtechTransactionId) {
+          res.json(formatTopup(topup));
+          return;
+        }
+        const response = await callAshtechPay("/v1/transaction/" + encodeURIComponent(String(topup.ashtechTransactionId)), "GET");
+        if (!response.ok) throw new Error(response.data?.message || "Impossible de vérifier le paiement AshTech.");
+        await applyAshtechProviderStatus(topup, unwrapAshtechData(response.data));
+        const freshDoc = await firestoreDb.collection("topups").doc(topup.id).get();
+        res.json(formatTopup({ id: freshDoc.id, ...freshDoc.data() }));
+        return;
+      } catch (err) {
+        const logger = (req as any).log || console;
+        logger.warn?.({ err }, "AshTech status check failed (non-fatal)");
+      }
+    }
     try {
       if (topup.provider === "nelsiuspay") {
         const details = await getPaymentStatus(topup.reference);

@@ -2432,4 +2432,82 @@ router.get("/notifications/subscribers", requireAdmin, async (req: Request, res:
   }
 });
 
+
+/* ────────────────────────────────────────────────────────────────── */
+/* Disponibilité et maintenance des moyens de paiement               */
+/* ────────────────────────────────────────────────────────────────── */
+
+const ADMIN_PAYMENT_METHODS = {
+  payment_mobile_money: {
+    label: "Mobile Money — AccountPe",
+    description: "Orange Money, MTN, Airtel et autres opérateurs via AccountPe.",
+    message: "Le paiement Mobile Money est temporairement indisponible.",
+  },
+  payment_card: {
+    label: "Carte bancaire / PayPal — NelsiusPay",
+    description: "Paiements Visa, Mastercard et PayPal.",
+    message: "Le paiement par carte bancaire et PayPal est temporairement indisponible.",
+  },
+  payment_ashtech: {
+    label: "AshTech Pay",
+    description: "Paiements Mobile Money avec USSD, OTP et Wave selon le pays.",
+    message: "AshTech Pay est temporairement en maintenance.",
+  },
+} as const;
+
+function normalizeAdminPaymentMethods(raw: any = {}) {
+  const source = raw.items && typeof raw.items === "object" ? raw.items : {};
+  const items: Record<string, any> = {};
+  for (const [key, definition] of Object.entries(ADMIN_PAYMENT_METHODS)) {
+    const saved = source[key] && typeof source[key] === "object" ? source[key] : {};
+    const customMessage = typeof saved.message === "string" ? saved.message.trim().slice(0, 250) : "";
+    items[key] = {
+      key,
+      label: definition.label,
+      description: definition.description,
+      enabled: saved.enabled !== false,
+      message: customMessage || definition.message,
+    };
+  }
+  return items;
+}
+
+router.get("/payment-availability", requireAdmin, async (_req: Request, res: Response) => {
+  try {
+    const ref = firestoreDb.collection("platformSettings").doc("paymentMethods");
+    const snap = await ref.get();
+    res.json({ items: normalizeAdminPaymentMethods(snap.exists ? snap.data() : {}) });
+  } catch (error) {
+    console.error("Admin payment availability read error:", error);
+    res.status(500).json({ error: "Impossible de charger les paramètres des moyens de paiement." });
+  }
+});
+
+router.put("/payment-availability", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const key = String(req.body?.key || "");
+    if (!Object.prototype.hasOwnProperty.call(ADMIN_PAYMENT_METHODS, key)) {
+      res.status(400).json({ error: "Moyen de paiement inconnu." });
+      return;
+    }
+    if (typeof req.body?.enabled !== "boolean") {
+      res.status(400).json({ error: "Le statut disponible/maintenance est obligatoire." });
+      return;
+    }
+    const message = typeof req.body?.message === "string" ? req.body.message.trim().slice(0, 250) : "";
+    await firestoreDb.collection("platformSettings").doc("paymentMethods").set({
+      items: {
+        [key]: { enabled: req.body.enabled, message },
+      },
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+
+    const snap = await firestoreDb.collection("platformSettings").doc("paymentMethods").get();
+    res.json({ ok: true, items: normalizeAdminPaymentMethods(snap.data()) });
+  } catch (error) {
+    console.error("Admin payment availability save error:", error);
+    res.status(500).json({ error: "Impossible d'enregistrer ce moyen de paiement." });
+  }
+});
+
 export default router;
