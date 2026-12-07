@@ -751,7 +751,7 @@ export async function sendRetentionEmail(opts: {
       <p style="margin:0;font-size:13px;color:#6b7280;">Tarif affiché au moment de la sélection</p>
       <p style="margin:3px 0 0;font-size:25px;font-weight:900;color:#b94e0c;">${price}</p></td></tr>
     </table>`;
-    plainOffer = "\\nService : " + opts.offer.serviceName + "\\nPays : " + (opts.offer.countryName || country.name) + "\\nTarif indicatif au moment de la sélection : " + price + "\\n";
+    plainOffer = "\nService : " + opts.offer.serviceName + "\nPays : " + (opts.offer.countryName || country.name) + "\nTarif indicatif au moment de la sélection : " + price + "\n";
   }
   const body = [
     h1("Une idée pour votre prochain numéro, " + first + "."),
@@ -760,7 +760,7 @@ export async function sendRetentionEmail(opts: {
     p("Cette proposition est une piste, pas une commande automatique. Les disponibilités et les tarifs peuvent évoluer : vérifiez les informations affichées dans le catalogue avant de confirmer."),
     p("Que votre besoin soit personnel ou lié à une activité professionnelle, vous restez libre de choisir le service et le pays qui correspondent à votre situation."),
     '<div style="margin-top:8px;">' + btn("Explorer les numéros disponibles →", SITE_URL + "/order") + '</div>'
-  ].filter(Boolean).join("\\n");
-  const text = "Bonjour " + (opts.name || "") + ",\\n\\n" + opts.campaignTitle + "\\n" + opts.message + plainOffer + "\\nConsulter les disponibilités : " + SITE_URL + "/order\\n\\nVous recevez cet e-mail parce que les communications de rétention sont activées dans votre compte Texerra.";
+  ].filter(Boolean).join("\n");
+  const text = "Bonjour " + (opts.name || "") + ",\n\n" + opts.campaignTitle + "\n" + opts.message + plainOffer + "\nConsulter les disponibilités : " + SITE_URL + "/order\n\nVous recevez cet e-mail parce que les communications de rétention sont activées dans votre compte Texerra.";
   return _send(opts.to, subject, shell(campaignTitle, "retention", body, SITE_URL + "/order"), text);
 }
