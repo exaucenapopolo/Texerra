@@ -52,6 +52,13 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
   const [providers, setProviders] = useState<PaymentProvider[]>([]);
   const [selectedProviderKey, setSelectedProviderKey] = useState("payment_ashtech");
   const [selectedCountryCode, setSelectedCountryCode] = useState("");
+  const [selectedCountryCodes, setSelectedCountryCodes] = useState<string[]>([]);
+  const [pendingCountryChange, setPendingCountryChange] = useState<{
+    countryCodes: string[];
+    enabled: boolean;
+    methods?: Record<string, boolean>;
+  } | null>(null);
+  const [pendingGlobalItem, setPendingGlobalItem] = useState<PaymentItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [savingKey, setSavingKey] = useState("");
   const [countrySaving, setCountrySaving] = useState(false);
@@ -92,8 +99,13 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
             ? current
             : (selected.countries[0]?.code || "")
         );
+        setSelectedCountryCodes(current => {
+          const valid = current.filter(code => selected.countries.some(country => country.code === code));
+          return valid.length ? valid : (selected.countries[0]?.code ? [selected.countries[0].code] : []);
+        });
       } else {
         setSelectedCountryCode("");
+        setSelectedCountryCodes([]);
       }
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Erreur de chargement.");
@@ -108,7 +120,7 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
     setItems(current => current.map(item => item.key === key ? { ...item, ...patch } : item));
   };
 
-  const saveItem = async (item: PaymentItem) => {
+  const commitItem = async (item: PaymentItem, confirmNotifications: boolean) => {
     setSavingKey(item.key);
     setError("");
     setNotice("");
@@ -123,6 +135,7 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
           key: item.key,
           enabled: item.enabled,
           message: item.message,
+          confirmNotifications,
         }),
       });
       const data = await response.json().catch(() => ({}));
@@ -133,12 +146,30 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
         row.key === item.key ? { ...row, ...(rows[item.key] || {}) } : row
       ));
       if (Array.isArray(data.providers)) setProviders(data.providers as PaymentProvider[]);
-      setNotice("Disponibilité générale enregistrée.");
+      setNotice(
+        "Disponibilité générale enregistrée." +
+        (data.campaignQueued ? " La campagne d'information a été mise en file d'envoi." : "")
+      );
+      setPendingGlobalItem(null);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Erreur d'enregistrement.");
+      setPendingGlobalItem(null);
     } finally {
       setSavingKey("");
     }
+  };
+
+  const saveItem = (item: PaymentItem) => {
+    if (!item.enabled) {
+      setPendingGlobalItem(item);
+      return;
+    }
+    void commitItem(item, false);
+  };
+
+  const confirmGlobalItemChange = () => {
+    if (!pendingGlobalItem) return;
+    void commitItem(pendingGlobalItem, true);
   };
 
   const updateSelectedCountry = (patch: Partial<ProviderCountry>) => {
@@ -163,8 +194,11 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
     });
   };
 
-  const saveCountry = async () => {
-    if (!selectedProvider || !selectedCountry) return;
+  const commitCountryChange = async (
+    change: { countryCodes: string[]; enabled: boolean; methods?: Record<string, boolean> },
+    confirmNotifications: boolean
+  ) => {
+    if (!selectedProvider || !change.countryCodes.length) return;
     setCountrySaving(true);
     setError("");
     setNotice("");
@@ -177,23 +211,65 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
         },
         body: JSON.stringify({
           providerKey: selectedProvider.key,
-          countryCode: selectedCountry.code,
-          enabled: selectedCountry.enabled,
-          methods: Object.fromEntries(
-            selectedCountry.methods.map(method => [method.key, method.enabled])
-          ),
+          countryCodes: change.countryCodes,
+          enabled: change.enabled,
+          ...(change.methods ? { methods: change.methods } : {}),
+          confirmNotifications,
         }),
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || "Impossible d'enregistrer le pays.");
+      if (!response.ok) throw new Error(data.error || "Impossible d'enregistrer les pays.");
 
       if (Array.isArray(data.providers)) setProviders(data.providers as PaymentProvider[]);
-      setNotice(`${selectedCountry.name} : disponibilité du pays et de ses moyens enregistrée.`);
+      const names = selectedProvider.countries
+        .filter(country => change.countryCodes.includes(country.code))
+        .map(country => country.name);
+      setNotice(
+        (names.length > 1 ? names.length + " pays" : (names[0] || "Pays")) +
+        (change.enabled ? " : disponibilité enregistrée." : " : indisponibilité enregistrée.") +
+        (data.campaignQueued ? " Les notifications et les e-mails d'information sont mis en file d'envoi." : "")
+      );
+      setPendingCountryChange(null);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Erreur d'enregistrement.");
+      setPendingCountryChange(null);
     } finally {
       setCountrySaving(false);
     }
+  };
+
+  const beginCountryChange = (change: {
+    countryCodes: string[];
+    enabled: boolean;
+    methods?: Record<string, boolean>;
+  }) => {
+    if (!change.countryCodes.length) {
+      setError("Sélectionnez au moins un pays.");
+      return;
+    }
+    if (!change.enabled || Object.values(change.methods || {}).some(methodEnabled => methodEnabled === false)) {
+      setPendingCountryChange(change);
+      return;
+    }
+    void commitCountryChange(change, false);
+  };
+
+  const saveCountry = () => {
+    if (!selectedProvider || !selectedCountry) return;
+    beginCountryChange({
+      countryCodes: [selectedCountry.code],
+      enabled: selectedCountry.enabled,
+      methods: Object.fromEntries(selectedCountry.methods.map(method => [method.key, method.enabled])),
+    });
+  };
+
+  const applySelectedCountries = (enabled: boolean) => {
+    beginCountryChange({ countryCodes: selectedCountryCodes, enabled });
+  };
+
+  const confirmCountryChange = () => {
+    if (!pendingCountryChange) return;
+    void commitCountryChange(pendingCountryChange, true);
   };
 
   return (
@@ -300,6 +376,7 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
                         const nextProvider = providers.find(provider => provider.key === nextKey);
                         setSelectedProviderKey(nextKey);
                         setSelectedCountryCode(nextProvider?.countries[0]?.code || "");
+                        setSelectedCountryCodes(nextProvider?.countries[0]?.code ? [nextProvider.countries[0].code] : []);
                       }}
                       className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800"
                     >
@@ -327,7 +404,71 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
                 </div>
 
                 {selectedProvider && (
-                  <p className="text-xs text-slate-500">{selectedProvider.description}</p>
+                  <>
+                    <p className="text-xs text-slate-500">{selectedProvider.description}</p>
+                    <div className="rounded-xl border border-slate-200 p-3">
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="text-sm font-bold text-slate-800">Sélection multiple des pays</h4>
+                          <p className="text-xs text-slate-500">{selectedCountryCodes.length} pays sélectionné(s)</p>
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCountryCodes(selectedProvider.countries.map(country => country.code))}
+                            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            Tout sélectionner
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCountryCodes([])}
+                            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            Effacer
+                          </button>
+                        </div>
+                      </div>
+                      <div className="grid max-h-52 grid-cols-1 gap-1 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+                        {selectedProvider.countries.map(country => (
+                          <label key={country.code} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-xs hover:bg-slate-50">
+                            <input
+                              type="checkbox"
+                              checked={selectedCountryCodes.includes(country.code)}
+                              onChange={event => setSelectedCountryCodes(current =>
+                                event.target.checked
+                                  ? [...new Set([...current, country.code])]
+                                  : current.filter(code => code !== country.code)
+                              )}
+                              className="h-4 w-4 accent-amber-600"
+                            />
+                            <span className="min-w-0 flex-1 truncate text-slate-700">{country.name}</span>
+                            <span className={country.enabled ? "text-emerald-700" : "text-amber-700"}>
+                              {country.enabled ? "Disponible" : "Indisponible"}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                      <div className="mt-3 flex flex-wrap justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => applySelectedCountries(true)}
+                          disabled={!selectedCountryCodes.length || countrySaving || !!savingKey}
+                          className="rounded-lg border border-emerald-200 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
+                        >
+                          Rendre disponibles
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => applySelectedCountries(false)}
+                          disabled={!selectedCountryCodes.length || countrySaving || !!savingKey}
+                          className="rounded-lg bg-amber-600 px-3 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                        >
+                          Rendre indisponibles
+                        </button>
+                      </div>
+                    </div>
+                  </>
                 )}
 
                 {selectedCountry ? (
@@ -413,6 +554,115 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
           </div>
         </>
       )}
+
+      {pendingGlobalItem && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4" role="presentation">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="payment-global-confirm-title"
+            className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl"
+          >
+            <h3 id="payment-global-confirm-title" className="text-lg font-bold text-slate-900">
+              Confirmer l'information de maintenance
+            </h3>
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              Vous allez rendre indisponible : <strong>{pendingGlobalItem.label}</strong>.
+              Après confirmation, le réglage sera enregistré et l'information sera mise en file d'envoi.
+            </p>
+            <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
+              Nous vous prions de nous excuser pour la gêne occasionnée. Nos équipes travaillent avec
+              notre partenaire de paiement afin de rétablir le service. Les utilisateurs concernés seront
+              informés dès que la disponibilité sera rétablie.
+              <p className="mt-2 text-xs">
+                Notification dans l'application et push aux comptes ayant activé les notifications.
+                E-mail réservé aux comptes ayant déjà effectué une tentative de paiement, avec un maximum
+                de 30 e-mails de notification par jour pour l'ensemble de la plateforme.
+              </p>
+            </div>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => { setPendingGlobalItem(null); void load(); }}
+                disabled={!!savingKey}
+                className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={confirmGlobalItemChange}
+                disabled={!!savingKey}
+                className="rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                {savingKey ? "Enregistrement…" : "Confirmer et enregistrer"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingCountryChange && selectedProvider && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4" role="presentation">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="payment-availability-confirm-title"
+            className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl"
+          >
+            <h3 id="payment-availability-confirm-title" className="text-lg font-bold text-slate-900">
+              Confirmer la notification de maintenance
+            </h3>
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              Vous allez enregistrer une indisponibilité pour les éléments sélectionnés chez
+              {" "}{selectedProvider.label}. Après confirmation, le réglage sera enregistré et la campagne
+              d'information sera mise en file d'envoi.
+            </p>
+            <div className="mt-3 max-h-28 overflow-y-auto rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
+              {selectedProvider.countries
+                .filter(country => pendingCountryChange.countryCodes.includes(country.code))
+                .map(country => country.name + " (" + country.code + ")")
+                .join(", ")}
+              {pendingCountryChange.methods && Object.entries(pendingCountryChange.methods)
+                .filter(([, enabled]) => enabled === false)
+                .map(([key]) => selectedCountry?.methods.find(method => method.key === key)?.label || key)
+                .join(", ")}
+            </div>
+            <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
+              <strong>Aperçu du message :</strong>
+              <p className="mt-1">
+                Nous vous informons que le service de paiement sélectionné est temporairement indisponible.
+                Nous sommes désolés pour la gêne occasionnée. Nos équipes travaillent avec notre partenaire
+                de paiement pour rétablir le service. Vous serez informé dès que la disponibilité sera rétablie.
+              </p>
+              <p className="mt-2 text-xs">
+                Notification dans l'application et push aux comptes concernés ayant activé les notifications.
+                E-mail réservé à 30 comptes ayant déjà effectué au moins une tentative de paiement, dans la limite
+                du quota global journalier.
+              </p>
+            </div>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => { setPendingCountryChange(null); void load(); }}
+                disabled={countrySaving}
+                className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={confirmCountryChange}
+                disabled={countrySaving}
+                className="rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                {countrySaving ? "Enregistrement…" : "Confirmer et enregistrer"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </section>
   );
 }

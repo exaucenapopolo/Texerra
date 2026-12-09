@@ -26,6 +26,12 @@
       "timezone": "Africa/Douala",
       "requestMethod": "POST"
     },
+    "payment-availability-notifications": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/notifications/scheduled/payment-availability",
+      "timezone": "Africa/Douala",
+      "requestMethod": "POST"
+    },
     "poll-pending-topups": {
       "schedule": "*/15 * * * *",
       "path": "/api/topups/scheduled/status-poll",

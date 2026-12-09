@@ -6,7 +6,9 @@ import { checkOrder, cancelOrder, finishOrder, GRIZZLY_COUNTRIES } from "../lib/
 import { dispatchDeveloperWebhook } from "../lib/developer-webhooks.js";
 import { getCachedPrices, computeSellingPrice } from "../lib/priceCache.js";
 import { SERVICE_REGISTRY } from "../lib/serviceRegistry.js";
-import { sendSmsCodeEmail, sendRetentionEmail } from "../lib/mailer.js";
+import { sendSmsCodeEmail } from "../lib/mailer.js";
+import { runDailyRetentionEmailCampaign } from "../lib/daily-retention-email.js";
+import { processNextPaymentAvailabilityCampaign } from "../lib/payment-availability-campaign.js";
 import { sendUserPush, pushReceiptDocumentId } from "../lib/push-notifications.js";
 import { recordUserCommunication } from "../lib/user-communication-history.js";
 import { atomicRefundOrder } from "./orders.js";
@@ -376,8 +378,25 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
     res.json({ ok: true, date: today, started: false, reason: "waiting_for_09h00_douala" });
     return;
   }
+
+  const emailCampaign = await runDailyRetentionEmailCampaign(today).catch((error) => {
+    console.error("[notifications] Daily retention email campaign failed:", error);
+    return { sent: 0, failed: 0, scanned: 0, quotaExhausted: false, completed: false };
+  });
+
   if (jobAlreadyStartedToday && jobData.completed === true) {
-    res.json({ ok: true, date: today, completed: true, candidates: 0, inAppCreated: 0, skipped: 0 });
+    res.json({
+      ok: true,
+      date: today,
+      completed: true,
+      candidates: 0,
+      inAppCreated: 0,
+      skipped: 0,
+      retentionEmailsSent: emailCampaign.sent,
+      retentionEmailsFailed: emailCampaign.failed,
+      retentionEmailUsersScanned: emailCampaign.scanned,
+      retentionEmailQuotaExhausted: emailCampaign.quotaExhausted,
+    });
     return;
   }
 
@@ -400,8 +419,6 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
   let inAppCreated = 0;
   let pushAcceptedDevices = 0;
   let pushNotAccepted = 0;
-  let emailFallbackSent = 0;
-  let emailFallbackFailed = 0;
   let skippedCount = 0;
   let errorCount = 0;
 
@@ -547,7 +564,6 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
     let pushFailureCount = 0;
     let pushAccepted = false;
     let pushReceiptKey: string | undefined;
-    let emailFallbackAccepted = false;
     let pushFailureReason = "push_not_accepted";
     try {
       const result = await sendUserPush(userDoc.id, {
@@ -603,53 +619,8 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
         deliveryReason: pushFailureReason,
       }).catch((error) => console.error("[notifications] Daily push failure history error:", error));
 
-      const email = String(user.email ?? "").trim();
-      const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-      let emailSent = false;
-      let emailFailureReason = validEmail ? "resend_rejected" : "missing_email_address";
-      if (validEmail) {
-        try {
-          emailSent = await sendRetentionEmail({
-            to: email,
-            name: String(user.name ?? ""),
-            campaignTitle: title,
-            message,
-            offer: {
-              serviceName: offer.service,
-              serviceCode: offer.serviceCode,
-              countryCode: String(offer.countryId),
-              countryName: offer.country,
-              price: offer.price,
-            },
-          });
-        } catch (error) {
-          console.error("[notifications] Daily retention email fallback failed:", userDoc.id, error);
-          emailFailureReason = "email_exception";
-        }
-      }
-      emailFallbackAccepted = emailSent;
-      if (emailSent) emailFallbackSent++;
-      else emailFallbackFailed++;
-
-      await recordUserCommunication(userDoc.id, {
-        channel: "email",
-        status: emailSent ? "sent" : "failed",
-        source: "automatic",
-        eventKey: "daily-retention-email-" + today,
-        templateId: "daily_retention_push_fallback_" + (weekday + 1),
-        subject: "Secours e-mail : " + title,
-        message: emailSent ? message : "L'envoi push n'a pas été accepté. Le secours e-mail n'a pas abouti.",
-        recipient: email,
-        recipientName: String(user.name ?? ""),
-        notificationId: notificationRef.id,
-        deliveryReason: emailSent ? "push_not_accepted" : emailFailureReason,
-      }).catch((error) => console.error("[notifications] Daily email fallback history error:", error));
-
-      await notificationRef.set({
-        emailFallbackStatus: emailSent ? "sent" : "failed",
-        emailFallbackSentAt: emailSent ? new Date().toISOString() : null,
-        emailFallbackReason: emailSent ? null : emailFailureReason,
-      }, { merge: true });
+      // Les e-mails de rétention sont gérés par une rotation indépendante
+      // avec réservation atomique du quota global de 30 messages par jour.
     }
 
     await notificationRef.set({
@@ -657,8 +628,8 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
       pushSuccessCount,
       pushFailureCount,
       pushFailureReason: pushAccepted ? null : pushFailureReason,
-      deliveryChannel: pushAccepted ? "push" : (emailFallbackAccepted ? "email" : "in_app"),
-      deliveryStatus: pushAccepted ? "push_accepted" : (emailFallbackAccepted ? "email_fallback_sent" : "fallback_failed"),
+      deliveryChannel: pushAccepted ? "push" : "in_app",
+      deliveryStatus: pushAccepted ? "push_accepted" : "in_app_only",
       deliveryUpdatedAt: new Date().toISOString(),
     }, { merge: true });
   };
@@ -694,14 +665,27 @@ router.post("/scheduled/retention", async (req: Request, res: Response) => {
     inAppCreated,
     pushAcceptedDevices,
     pushNotAccepted,
-    emailFallbackSent,
-    emailFallbackFailed,
+    retentionEmailsSent: emailCampaign.sent,
+    retentionEmailsFailed: emailCampaign.failed,
+    retentionEmailUsersScanned: emailCampaign.scanned,
+    retentionEmailQuotaExhausted: emailCampaign.quotaExhausted,
     skipped: skippedCount,
     errors: errorCount,
     pricesAvailable: Boolean(prices),
     retentionLimit: "one distinct campaign per user per day; up to seven varied campaigns per week",
   });
 });
+router.post("/scheduled/payment-availability", async (req: Request, res: Response) => {
+  if (!isAuthorizedSchedule(req)) { res.status(401).json({ error: "Unauthorized" }); return; }
+  try {
+    const result = await processNextPaymentAvailabilityCampaign();
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    console.error("[notifications] Payment availability campaign failed:", error);
+    res.status(500).json({ ok: false, error: "Impossible de traiter la campagne de disponibilité." });
+  }
+});
+
 /* Accusés de réception push, liés à une clé aléatoire temporaire. */
 router.post("/push-receipt",async(req:Request,res:Response)=>{
  try{

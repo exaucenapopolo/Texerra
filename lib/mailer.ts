@@ -764,3 +764,53 @@ export async function sendRetentionEmail(opts: {
   const text = "Bonjour " + (opts.name || "") + ",\n\n" + opts.campaignTitle + "\n" + opts.message + plainOffer + "\nConsulter les disponibilités : " + SITE_URL + "/order\n\nVous recevez cet e-mail parce que les communications de rétention sont activées dans votre compte Texerra.";
   return _send(opts.to, subject, shell(campaignTitle, "retention", body), text);
 }
+// ─── Information de disponibilité des paiements ──────────────────────────────
+
+export async function sendPaymentAvailabilityEmail(opts: {
+  to: string;
+  name: string;
+  providerName: string;
+  affectedItems: string[];
+  message: string;
+}): Promise<boolean> {
+  if (!process.env.RESEND_API_KEY) {
+    logger.warn("RESEND_API_KEY not set; payment availability email skipped");
+    return false;
+  }
+
+  const first = escapeHtml((opts.name || "Bonjour").trim().split(/\s+/)[0]);
+  const provider = escapeHtml(opts.providerName || "notre partenaire de paiement");
+  const affected = opts.affectedItems.map(escapeHtml).filter(Boolean);
+  const affectedList = affected.length
+    ? '<ul style="margin:8px 0 18px;padding-left:22px;color:#374151;font-size:14px;line-height:1.8;">' +
+      affected.map((item) => "<li>" + item + "</li>").join("") + "</ul>"
+    : "";
+  const safeMessage = escapeHtml(opts.message);
+
+  const body = [
+    h1("Information importante sur les paiements" + (first ? ", " + first : "")),
+    p("Nous vous informons que le ou les moyens de paiement ci-dessous sont temporairement indisponibles."),
+    affectedList,
+    p(safeMessage),
+    p("Nous vous prions de nous excuser pour la gêne occasionnée. Nos équipes travaillent avec " + provider + " afin de rétablir le service. Nous vous informerons dès que la disponibilité sera rétablie."),
+    p("Merci pour votre patience et pour votre confiance envers Texerra SMS."),
+    '<div style="margin-top:8px;">' + btn("Consulter mon portefeuille →", SITE_URL + "/wallet") + "</div>",
+  ].filter(Boolean).join("\n");
+
+  const plainText = "Bonjour " + (opts.name || "") + ",\n\n"
+    + "Information importante sur les paiements.\n"
+    + (opts.affectedItems.length ? "Éléments concernés :\n- " + opts.affectedItems.join("\n- ") + "\n\n" : "")
+    + opts.message + "\n\n"
+    + "Nous vous prions de nous excuser pour la gêne occasionnée. Nos équipes travaillent avec "
+    + (opts.providerName || "notre partenaire de paiement")
+    + " afin de rétablir le service. Nous vous informerons dès que la disponibilité sera rétablie.\n\n"
+    + "Portefeuille : " + SITE_URL + "/wallet";
+
+  return _send(
+    opts.to,
+    "Information sur la disponibilité des paiements — Texerra SMS",
+    shell("Certains moyens de paiement sont temporairement indisponibles.", "disponibilité des paiements", body),
+    plainText
+  );
+}
+

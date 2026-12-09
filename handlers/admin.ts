@@ -2456,6 +2456,13 @@ const ADMIN_PAYMENT_METHODS = {
   },
 } as const;
 
+
+const ADMIN_PAYMENT_PUBLIC_LABELS: Record<keyof typeof ADMIN_PAYMENT_METHODS, string> = {
+  payment_mobile_money: "Mobile Money",
+  payment_card: "Cartes bancaires et portefeuilles",
+  payment_ashtech: "Paiement Afrique et cryptomonnaie",
+};
+
 function normalizeAdminPaymentMethods(raw: any = {}) {
   const source = raw.items && typeof raw.items === "object" ? raw.items : {};
   const items: Record<string, any> = {};
@@ -2489,64 +2496,127 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
   try {
     if (req.body?.providerKey !== undefined) {
       const providerKey = String(req.body.providerKey || "") as keyof typeof ADMIN_PAYMENT_METHODS;
-      const countryCode = String(req.body.countryCode || "").trim().toUpperCase();
       const enabled = req.body.enabled;
+      const countryCodesRaw = Array.isArray(req.body.countryCodes)
+        ? req.body.countryCodes
+        : [req.body.countryCode];
+      const countryCodes = [...new Set(countryCodesRaw.map((value: unknown) => String(value || "").trim().toUpperCase()).filter(Boolean))];
       const incomingMethods = req.body.methods;
 
       if (!Object.prototype.hasOwnProperty.call(ADMIN_PAYMENT_METHODS, providerKey)) {
         res.status(400).json({ error: "Fournisseur de paiement inconnu." });
         return;
       }
-      if (!/^[A-Z]{2}$/.test(countryCode) || typeof enabled !== "boolean" ||
-          !incomingMethods || typeof incomingMethods !== "object" || Array.isArray(incomingMethods)) {
-        res.status(400).json({ error: "Configuration du pays ou des moyens de paiement invalide." });
+      if (
+        typeof enabled !== "boolean" ||
+        !countryCodes.length ||
+        countryCodes.length > 200 ||
+        countryCodes.some((code: string) => !/^[A-Z]{2}$/.test(code))
+      ) {
+        res.status(400).json({ error: "Sélection de pays ou statut de disponibilité invalide." });
+        return;
+      }
+      if (incomingMethods !== undefined &&
+          (countryCodes.length !== 1 || !incomingMethods || typeof incomingMethods !== "object" || Array.isArray(incomingMethods))) {
+        res.status(400).json({ error: "Les moyens individuels doivent être enregistrés pour un seul pays." });
         return;
       }
 
       const catalogs = await getPaymentProviderCatalogsForAdmin();
       const provider = catalogs.find(item => item.key === providerKey);
-      const country = provider?.countries.find(item => item.code === countryCode);
-      if (!country) {
-        res.status(400).json({ error: "Ce pays ne figure pas dans le catalogue actuel du fournisseur." });
+      const selectedCountries = countryCodes.map((code: string) => provider?.countries.find(item => item.code === code));
+      if (!provider || selectedCountries.some(country => !country)) {
+        res.status(400).json({ error: "Un ou plusieurs pays ne figurent pas dans le catalogue actuel du fournisseur." });
         return;
       }
 
-      const allowedMethods = new Set(country.methods.map(item => item.key));
       const methods: Record<string, boolean> = {};
-      for (const [methodKey, methodEnabled] of Object.entries(incomingMethods)) {
-        if (!allowedMethods.has(methodKey) || typeof methodEnabled !== "boolean") {
-          res.status(400).json({ error: "Un moyen de paiement transmis est invalide." });
-          return;
+      if (incomingMethods !== undefined) {
+        const country = selectedCountries[0]!;
+        const allowedMethods = new Set(country.methods.map(item => item.key));
+        for (const [methodKey, methodEnabled] of Object.entries(incomingMethods)) {
+          if (!allowedMethods.has(methodKey) || typeof methodEnabled !== "boolean") {
+            res.status(400).json({ error: "Un moyen de paiement transmis est invalide." });
+            return;
+          }
+          methods[methodKey] = methodEnabled;
         }
-        methods[methodKey] = methodEnabled;
       }
 
       const settingsRef = firestoreDb.collection("platformSettings").doc("paymentMethods");
+      const campaignRef = firestoreDb.collection("notification_jobs").doc();
+      const confirmNotifications = req.body?.confirmNotifications === true;
+      const paymentLabel = ADMIN_PAYMENT_PUBLIC_LABELS[providerKey];
+      let newlyUnavailableItems: string[] = [];
+      let campaignQueued = false;
       await firestoreDb.runTransaction(async transaction => {
+        campaignQueued = false;
+        newlyUnavailableItems = [];
         const snapshot = await transaction.get(settingsRef);
         const current = snapshot.exists ? (snapshot.data() || {}) : {};
         const allCountries = current.countries && typeof current.countries === "object" ? current.countries : {};
         const providerCountries = allCountries[providerKey] && typeof allCountries[providerKey] === "object"
           ? allCountries[providerKey]
           : {};
-        const currentCountry = providerCountries[countryCode] && typeof providerCountries[countryCode] === "object"
-          ? providerCountries[countryCode]
-          : {};
+        const nextProviderCountries: Record<string, any> = { ...providerCountries };
+
+        for (const code of countryCodes) {
+          const currentCountry = nextProviderCountries[code] && typeof nextProviderCountries[code] === "object"
+            ? nextProviderCountries[code]
+            : {};
+          const countryMeta = selectedCountries.find(country => country?.code === code)!;
+          if (enabled === false && currentCountry.enabled !== false) {
+            newlyUnavailableItems.push(paymentLabel + " — " + countryMeta.name + " (" + code + ")");
+          }
+
+          if (code === countryCodes[0] && incomingMethods !== undefined) {
+            for (const [methodKey, methodEnabled] of Object.entries(methods)) {
+              if (methodEnabled === false && currentCountry.methods?.[methodKey] !== false) {
+                const methodLabel = countryMeta.methods.find(item => item.key === methodKey)?.label || methodKey;
+                newlyUnavailableItems.push(methodLabel + " — " + countryMeta.name + " (" + code + ")");
+              }
+            }
+          }
+
+          nextProviderCountries[code] = {
+            ...currentCountry,
+            enabled,
+            ...(code === countryCodes[0] && incomingMethods !== undefined
+              ? { methods: { ...(currentCountry.methods || {}), ...methods } }
+              : {}),
+          };
+        }
 
         transaction.set(settingsRef, {
           countries: {
             ...allCountries,
-            [providerKey]: {
-              ...providerCountries,
-              [countryCode]: {
-                ...currentCountry,
-                enabled,
-                methods: { ...(currentCountry.methods || {}), ...methods },
-              },
-            },
+            [providerKey]: nextProviderCountries,
           },
           updatedAt: FieldValue.serverTimestamp(),
         }, { merge: true });
+
+        if (confirmNotifications && newlyUnavailableItems.length > 0) {
+          const campaignMessage =
+            "Le moyen de paiement " + paymentLabel + " est temporairement indisponible pour : " +
+            newlyUnavailableItems.join(", ") + ". Nous vous prions de nous excuser pour la gêne occasionnée. " +
+            "Nos équipes travaillent avec notre partenaire de paiement afin de rétablir le service. " +
+            "Vous serez informé dès que la disponibilité sera rétablie.";
+          transaction.create(campaignRef, {
+            type: "payment_availability",
+            status: "pending",
+            providerKey,
+            providerName: "notre partenaire de paiement",
+            countryCodes,
+            methodKeys: Object.entries(methods).filter(([, methodEnabled]) => methodEnabled === false).map(([methodKey]) => methodKey),
+            affectedItems: newlyUnavailableItems,
+            title: "Information sur la disponibilité des paiements",
+            message: campaignMessage,
+            emailCompleted: false,
+            pushCompleted: false,
+            createdAt: new Date().toISOString(),
+          });
+          campaignQueued = true;
+        }
       });
 
       const saved = await settingsRef.get();
@@ -2555,6 +2625,8 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
         ok: true,
         items: normalizeAdminPaymentMethods(savedData),
         providers: await getPaymentProviderCatalogsForAdmin(),
+        campaignQueued,
+        ...(campaignQueued ? { campaignId: campaignRef.id } : {}),
       });
       return;
     }
@@ -2569,16 +2641,56 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
       return;
     }
     const message = typeof req.body?.message === "string" ? req.body.message.trim().slice(0, 250) : "";
-    await firestoreDb.collection("platformSettings").doc("paymentMethods").set({
-      items: {
-        [key]: { enabled: req.body.enabled, message },
-      },
-      updatedAt: FieldValue.serverTimestamp(),
-    }, { merge: true });
+    const settingsRef = firestoreDb.collection("platformSettings").doc("paymentMethods");
+    const campaignRef = firestoreDb.collection("notification_jobs").doc();
+    const confirmNotifications = req.body?.confirmNotifications === true;
+    const publicLabel = ADMIN_PAYMENT_PUBLIC_LABELS[key as keyof typeof ADMIN_PAYMENT_PUBLIC_LABELS];
+    let campaignQueued = false;
 
-    const snap = await firestoreDb.collection("platformSettings").doc("paymentMethods").get();
+    await firestoreDb.runTransaction(async transaction => {
+      campaignQueued = false;
+      const snapshot = await transaction.get(settingsRef);
+      const current = snapshot.exists ? (snapshot.data() || {}) : {};
+      const currentItems = current.items && typeof current.items === "object" ? current.items : {};
+      const previousItem = currentItems[key] && typeof currentItems[key] === "object" ? currentItems[key] : {};
+      const becameUnavailable = req.body.enabled === false && previousItem.enabled !== false;
+
+      transaction.set(settingsRef, {
+        items: { [key]: { enabled: req.body.enabled, message } },
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+
+      if (confirmNotifications && becameUnavailable) {
+        const campaignMessage =
+          publicLabel + " est temporairement indisponible. Nous vous prions de nous excuser pour la gêne occasionnée. " +
+          "Nos équipes travaillent avec notre partenaire de paiement afin de rétablir le service. " +
+          "Vous serez informé dès que la disponibilité sera rétablie.";
+        transaction.create(campaignRef, {
+          type: "payment_availability",
+          status: "pending",
+          providerKey: key,
+          providerName: "notre partenaire de paiement",
+          countryCodes: [],
+          affectedItems: [publicLabel],
+          title: "Information sur la disponibilité des paiements",
+          message: campaignMessage,
+          emailCompleted: false,
+          pushCompleted: false,
+          createdAt: new Date().toISOString(),
+        });
+        campaignQueued = true;
+      }
+    });
+
+    const snap = await settingsRef.get();
     const providers = await getPaymentProviderCatalogsForAdmin();
-    res.json({ ok: true, items: normalizeAdminPaymentMethods(snap.data()), providers });
+    res.json({
+      ok: true,
+      items: normalizeAdminPaymentMethods(snap.data()),
+      providers,
+      campaignQueued,
+      ...(campaignQueued ? { campaignId: campaignRef.id } : {}),
+    });
   } catch (error) {
     console.error("Admin payment availability save error:", error);
     res.status(500).json({ error: "Impossible d'enregistrer ce moyen de paiement." });
