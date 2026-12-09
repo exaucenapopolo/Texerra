@@ -807,7 +807,7 @@ export async function sendPaymentAvailabilityEmail(opts: {
     p("Les soldes déjà crédités et les recharges déjà confirmées ne sont pas concernés par cette interruption."),
     p("<strong>Vous avez été débité sans recevoir votre crédit ?</strong> Évitez de lancer immédiatement une deuxième recharge. Contactez notre équipe avec la référence de paiement et le reçu de transaction afin que nous puissions vérifier l'opération."),
     p("Nos équipes suivent la situation et mettront à jour les disponibilités dès le rétablissement du moyen concerné. Nous vous prions de nous excuser pour la gêne occasionnée et vous remercions pour votre patience."),
-    p("Notre assistance reste disponible par e-mail à <a href=\\"mailto:support@texerra.site\\" style=\\"color:#b94e0c;font-weight:700;\\">support@texerra.site</a> ou sur WhatsApp au <strong>+1 (242) 454-2961</strong>."),
+    p('Notre assistance reste disponible par e-mail à <a href="mailto:support@texerra.site" style="color:#b94e0c;font-weight:700;">support@texerra.site</a> ou sur WhatsApp au <strong>+1 (242) 454-2961</strong>.'),
     '<div style="margin-top:8px;">' + btn("Voir les moyens de recharge disponibles →", SITE_URL + "/wallet") + "</div>",
   ].filter(Boolean).join("\n");
 
