@@ -140,10 +140,14 @@ async function assertPaymentMethodEnabled(key: PaymentAvailabilityKey) {
 
 async function assertPaymentCountryMethodEnabled(providerKey: PaymentAvailabilityKey, countryIso: string, methodKey?: string): Promise<void> {
   const code = String(countryIso || "").trim().toUpperCase();
-  if (!code) return;
   const settings = await readPaymentAvailabilitySettings();
   const scope = settings.countryScopes?.[providerKey] || {};
   if (scope.mode === "selected") {
+    if (!code) {
+      const error = new Error("Le pays de votre compte doit être renseigné pour utiliser ce moyen de paiement.") as Error & { maintenance?: boolean };
+      error.maintenance = true;
+      throw error;
+    }
     const allowed = new Set((Array.isArray(scope.allowedCountryCodes) ? scope.allowedCountryCodes : [])
       .map((value: unknown) => String(value).trim().toUpperCase()));
     if (!allowed.has(code)) {
@@ -152,6 +156,7 @@ async function assertPaymentCountryMethodEnabled(providerKey: PaymentAvailabilit
       throw error;
     }
   }
+  if (!code) return;
   const country = settings.countries?.[providerKey]?.[code];
   if (scope.mode !== "selected" && country?.enabled === false) {
     const error = new Error("Les paiements sont temporairement indisponibles dans ce pays.") as Error & { maintenance?: boolean };

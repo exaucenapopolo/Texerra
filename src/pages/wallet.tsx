@@ -1320,10 +1320,12 @@ export default function WalletPage() {
     );
   const accountCountryIso = String(me?.countryIso || "").trim().toUpperCase();
   const isCardBrandEnabled = (brand: string) =>
-    !accountCountryIso || (
-      isProviderCountryEnabled("payment_card", accountCountryIso) &&
-      isProviderMethodEnabled("payment_card", accountCountryIso, brand)
-    );
+    accountCountryIso
+      ? (
+          isProviderCountryEnabled("payment_card", accountCountryIso) &&
+          isProviderMethodEnabled("payment_card", accountCountryIso, brand)
+        )
+      : paymentAvailability?.countryScopes?.payment_card?.mode !== "selected";
   const selectedCardMethodEnabled = isCardBrandEnabled(paymentMethod);
 
   /* ── Dernier moyen utilisé (depuis l'historique) ── */
