@@ -2500,7 +2500,11 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
       const countryCodesRaw = Array.isArray(req.body.countryCodes)
         ? req.body.countryCodes
         : [req.body.countryCode];
-      const countryCodes = [...new Set(countryCodesRaw.map((value: unknown) => String(value || "").trim().toUpperCase()).filter(Boolean))];
+      const countryCodes: string[] = [...new Set<string>(
+        (countryCodesRaw as unknown[])
+          .map((value: unknown): string => String(value || "").trim().toUpperCase())
+          .filter((code: string): boolean => Boolean(code))
+      )];
       const incomingMethods = req.body.methods;
 
       if (!Object.prototype.hasOwnProperty.call(ADMIN_PAYMENT_METHODS, providerKey)) {
