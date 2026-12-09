@@ -1,13 +1,13 @@
 import { FieldPath, type DocumentReference } from "firebase-admin/firestore";
 import { firestoreDb } from "./firebase-admin.js";
-import { DAILY_NOTIFICATION_EMAIL_LIMIT, reserveNotificationMailSlot } from "./notification-mail-quota.js";
+import { DAILY_PAYMENT_AVAILABILITY_EMAIL_LIMIT, reserveNotificationMailSlot } from "./notification-mail-quota.js";
 import { sendPaymentAvailabilityEmail } from "./mailer.js";
 import { sendUserPush } from "./push-notifications.js";
 import { notificationDateKey, recordUserCommunication } from "./user-communication-history.js";
 
 const VALID_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PUSH_PAGE_SIZE = 40;
-const EMAIL_CAMPAIGN_LIMIT = DAILY_NOTIFICATION_EMAIL_LIMIT;
+const EMAIL_CAMPAIGN_LIMIT = DAILY_PAYMENT_AVAILABILITY_EMAIL_LIMIT;
 
 async function preparePaymentCandidates(jobRef: DocumentReference, job: Record<string, any>) {
   if (Array.isArray(job.targetUserIds)) return job.targetUserIds.map(String);

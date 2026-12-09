@@ -1,7 +1,10 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { firestoreDb } from "./firebase-admin.js";
 
-export const DAILY_NOTIFICATION_EMAIL_LIMIT = 30;
+export const DAILY_NOTIFICATION_EMAIL_LIMIT = 100;
+export const DAILY_CAMPAIGN_EMAIL_LIMIT = 60;
+export const DAILY_RETENTION_EMAIL_LIMIT = 30;
+export const DAILY_PAYMENT_AVAILABILITY_EMAIL_LIMIT = 30;
 
 export type NotificationMailReservation =
   | { reserved: true; reason: "reserved" }
@@ -47,7 +50,8 @@ export async function reserveNotificationMailSlot(
     }
 
     const used = Math.max(0, Number(quota.usedCount || 0));
-    if (used >= DAILY_NOTIFICATION_EMAIL_LIMIT) {
+    const campaignUsed = Math.max(0, Number(quota.campaignUsedCount || 0));
+    if (used >= DAILY_NOTIFICATION_EMAIL_LIMIT || campaignUsed >= DAILY_CAMPAIGN_EMAIL_LIMIT) {
       return { reserved: false, reason: "quota_exhausted" } as const;
     }
 
@@ -55,6 +59,7 @@ export async function reserveNotificationMailSlot(
     transaction.set(quotaRef, {
       dateKey,
       usedCount: FieldValue.increment(1),
+      campaignUsedCount: FieldValue.increment(1),
       recipientIds: FieldValue.arrayUnion(normalizedUserId),
       updatedAt: now,
     }, { merge: true });

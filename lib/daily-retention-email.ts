@@ -1,6 +1,6 @@
 import { FieldPath, type DocumentSnapshot, type QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { firestoreDb } from "./firebase-admin.js";
-import { DAILY_NOTIFICATION_EMAIL_LIMIT, reserveNotificationMailSlot } from "./notification-mail-quota.js";
+import { DAILY_NOTIFICATION_EMAIL_LIMIT, DAILY_RETENTION_EMAIL_LIMIT, reserveNotificationMailSlot } from "./notification-mail-quota.js";
 import { sendRetentionEmail } from "./mailer.js";
 import { recordUserCommunication } from "./user-communication-history.js";
 
@@ -223,7 +223,7 @@ export async function runDailyRetentionEmailCampaign(dateKey: string): Promise<{
       }
       if (result === "sent") sent++;
       if (result === "failed") failed++;
-      if (sent + failed >= DAILY_NOTIFICATION_EMAIL_LIMIT) {
+      if (sent + failed >= DAILY_RETENTION_EMAIL_LIMIT) {
         quotaExhausted = true;
         break;
       }

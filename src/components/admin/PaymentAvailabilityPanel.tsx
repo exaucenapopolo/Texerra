@@ -637,8 +637,9 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
               </p>
               <p className="mt-2 text-xs">
                 Notification dans l'application et push aux comptes concernés ayant activé les notifications.
-                E-mail réservé à 30 comptes ayant déjà effectué au moins une tentative de paiement, dans la limite
-                du quota global journalier.
+                E-mail destiné à 30 comptes ayant déjà tenté un paiement. Les campagnes non transactionnelles
+                partagent un plafond de 60 e-mails par jour sur l'enveloppe de 100, afin de préserver la capacité
+                des e-mails transactionnels.
               </p>
             </div>
             <div className="mt-5 flex flex-wrap justify-end gap-2">
