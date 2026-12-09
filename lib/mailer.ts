@@ -769,9 +769,9 @@ export async function sendRetentionEmail(opts: {
 export async function sendPaymentAvailabilityEmail(opts: {
   to: string;
   name: string;
-  providerName: string;
   affectedItems: string[];
   message: string;
+  subject: string;
 }): Promise<boolean> {
   if (!process.env.RESEND_API_KEY) {
     logger.warn("RESEND_API_KEY not set; payment availability email skipped");
@@ -779,38 +779,52 @@ export async function sendPaymentAvailabilityEmail(opts: {
   }
 
   const first = escapeHtml((opts.name || "Bonjour").trim().split(/\s+/)[0]);
-  const provider = escapeHtml(opts.providerName || "notre partenaire de paiement");
-  const affected = opts.affectedItems.map(escapeHtml).filter(Boolean);
+  const publicItems = opts.affectedItems
+    .map(value => String(value).replace(/accountpe|nelsius\s?pay|ash\s?tech\s?pay|ashtechpay/gi, "").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const affected = publicItems.map(escapeHtml);
   const affectedList = affected.length
-    ? '<ul style="margin:8px 0 18px;padding-left:22px;color:#374151;font-size:14px;line-height:1.8;">' +
-      affected.map((item) => "<li>" + item + "</li>").join("") + "</ul>"
+    ? '<ul style="margin:10px 0 20px;padding-left:22px;color:#374151;font-size:14px;line-height:1.9;">' +
+      affected.map(item => "<li>" + item + "</li>").join("") + "</ul>"
     : "";
-  const safeMessage = escapeHtml(opts.message);
+  const publicMessage = String(opts.message || "")
+    .replace(/accountpe|nelsius\s?pay|ash\s?tech\s?pay|ashtechpay/gi, "notre service de paiement")
+    .trim();
+  const safeMessage = escapeHtml(publicMessage);
+  const safeSubject = String(opts.subject || "Information importante sur vos moyens de paiement")
+    .replace(/accountpe|nelsius\s?pay|ash\s?tech\s?pay|ashtechpay/gi, "")
+    .trim();
 
   const body = [
-    h1("Information importante sur les paiements" + (first ? ", " + first : "")),
-    p("Nous vous informons que le ou les moyens de paiement ci-dessous sont temporairement indisponibles."),
+    h1("Une information importante pour votre recharge" + (first ? ", " + first : "")),
+    p("Nous vous informons qu'une interruption temporaire touche certains moyens de paiement. Les éléments concernés sont précisément indiqués ci-dessous."),
     affectedList,
     p(safeMessage),
-    p("Nous vous prions de nous excuser pour la gêne occasionnée. Nos équipes travaillent avec " + provider + " afin de rétablir le service. Nous vous informerons dès que la disponibilité sera rétablie."),
-    p("Merci pour votre patience et pour votre confiance envers Texerra SMS."),
-    '<div style="margin-top:8px;">' + btn("Consulter mon portefeuille →", SITE_URL + "/wallet") + "</div>",
+    '<div style="margin:18px 0;padding:15px 17px;border:1px solid #fed7aa;background:#fff7ed;border-radius:10px;">' +
+      '<p style="margin:0 0 7px;font-size:13px;font-weight:800;color:#9a3412;">Vous pouvez continuer à recharger votre solde</p>' +
+      '<p style="margin:0;font-size:14px;line-height:1.75;color:#7c2d12;">Consultez la page de recharge et choisissez un autre moyen affiché comme disponible. La limitation décrite dans ce message ne désactive pas les autres options de paiement.</p>' +
+    "</div>",
+    p("Les soldes déjà crédités et les recharges déjà confirmées ne sont pas concernés par cette interruption."),
+    p("<strong>Vous avez été débité sans recevoir votre crédit ?</strong> Évitez de lancer immédiatement une deuxième recharge. Contactez notre équipe avec la référence de paiement et le reçu de transaction afin que nous puissions vérifier l'opération."),
+    p("Nos équipes suivent la situation et mettront à jour les disponibilités dès le rétablissement du moyen concerné. Nous vous prions de nous excuser pour la gêne occasionnée et vous remercions pour votre patience."),
+    p("Notre assistance reste disponible par e-mail à <a href=\\"mailto:support@texerra.site\\" style=\\"color:#b94e0c;font-weight:700;\\">support@texerra.site</a> ou sur WhatsApp au <strong>+1 (242) 454-2961</strong>."),
+    '<div style="margin-top:8px;">' + btn("Voir les moyens de recharge disponibles →", SITE_URL + "/wallet") + "</div>",
   ].filter(Boolean).join("\n");
 
   const plainText = "Bonjour " + (opts.name || "") + ",\n\n"
-    + "Information importante sur les paiements.\n"
-    + (opts.affectedItems.length ? "Éléments concernés :\n- " + opts.affectedItems.join("\n- ") + "\n\n" : "")
-    + opts.message + "\n\n"
-    + "Nous vous prions de nous excuser pour la gêne occasionnée. Nos équipes travaillent avec "
-    + (opts.providerName || "notre partenaire de paiement")
-    + " afin de rétablir le service. Nous vous informerons dès que la disponibilité sera rétablie.\n\n"
-    + "Portefeuille : " + SITE_URL + "/wallet";
+    + "Une interruption temporaire touche certains moyens de paiement.\n\n"
+    + (publicItems.length ? "Éléments concernés :\n- " + publicItems.join("\n- ") + "\n\n" : "")
+    + publicMessage + "\n\n"
+    + "Vous pouvez consulter la page " + SITE_URL + "/wallet et choisir un autre moyen affiché comme disponible. Les autres options ne sont pas désactivées.\n\n"
+    + "Les soldes déjà crédités et les recharges déjà confirmées ne sont pas concernés.\n\n"
+    + "Si vous avez été débité sans recevoir votre crédit, ne relancez pas immédiatement une deuxième opération. Contactez-nous avec la référence et le reçu de paiement.\n\n"
+    + "Assistance : support@texerra.site · WhatsApp : +1 (242) 454-2961\n"
+    + "Page de recharge : " + SITE_URL + "/wallet";
 
   return _send(
     opts.to,
-    "Information sur la disponibilité des paiements — Texerra SMS",
-    shell("Certains moyens de paiement sont temporairement indisponibles.", "disponibilité des paiements", body),
+    safeSubject || "Information importante sur vos moyens de paiement — Texerra SMS",
+    shell("Informations sur les moyens de paiement disponibles", "disponibilité des paiements", body),
     plainText
   );
 }
-

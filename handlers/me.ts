@@ -4,7 +4,7 @@ import { pushTokenDocumentId } from "../lib/push-notifications.js";
 import { firestoreDb, getAdminAuth } from "../lib/firebase-admin.js";
 import { requireAuth } from "../lib/requireAuth.js";
 import { sendWelcomeEmail, sendPartnerApplicationEmails } from "../lib/mailer.js";
-import { recordUserCommunication } from "../lib/user-communication-history.js";
+import { recordUserCommunication, recordGlobalEmailCommunication } from "../lib/user-communication-history.js";
 import { getServiceList } from "../lib/grizzlysms.js";
 import { getEnabledServices, resolveServiceMeta } from "../lib/serviceRegistry.js";
 
@@ -257,7 +257,7 @@ router.post("/partner-application", requireAuth, async (req, res) => {
       whatsappPhone, email: accountEmail, acceptedContract: true, status: "pending",
       submittedAt, updatedAt: submittedAt,
     }, { merge: true });
-    let emailResult: { applicantEmailSent: boolean; applicantMessageId?: string } = { applicantEmailSent: false };
+    let emailResult: { applicantEmailSent: boolean; applicantMessageId?: string; adminMessageId?: string } = { applicantEmailSent: false };
     try {
       emailResult = await sendPartnerApplicationEmails({
       firstName,
@@ -270,6 +270,20 @@ router.post("/partner-application", requireAuth, async (req, res) => {
     } catch (emailError) {
       console.error("[me/partner-application] notification email failed:", emailError);
     }
+    await recordGlobalEmailCommunication({
+      status: emailResult.adminMessageId ? "sent" : "failed",
+      source: "automatic",
+      templateId: "partner_application_team",
+      subject: "Nouvelle candidature d'agent commercial — " + firstName + " " + lastName,
+      message: emailResult.adminMessageId
+        ? "Une nouvelle candidature d'agent commercial a été transmise à l'équipe Texerra pour examen."
+        : "L'e-mail signalant une nouvelle candidature à l'équipe Texerra n'a pas pu être transmis.",
+      recipient: "texerra.sms@gmail.com",
+      recipientName: "Équipe Texerra SMS",
+      recipientType: "team",
+      providerMessageId: emailResult.adminMessageId ?? null,
+      createdAt: submittedAt,
+    }).catch((historyError) => console.error("[me/partner-application] team email history error:", historyError));
     await recordUserCommunication(userId, {
       channel: "email",
       status: emailResult.applicantEmailSent ? "sent" : "failed",

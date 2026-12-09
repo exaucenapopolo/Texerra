@@ -20,7 +20,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { firestoreDb, getAdminAuth } from "../lib/firebase-admin.js";
 import { requireAuth } from "../lib/requireAuth.js";
 import { sendAdminContactEmail, sendPartnerApprovalEmail } from "../lib/mailer.js";
-import { recordUserCommunication } from "../lib/user-communication-history.js";
+import { recordUserCommunication, recordGlobalEmailCommunication } from "../lib/user-communication-history.js";
 
 import {
   checkRateLimit,
@@ -728,7 +728,21 @@ router.patch("/admin/partner-applications/:id", requireAffiliateAdmin, async (re
         providerMessageId: approvalEmailMessageId,
       }).catch((historyError) => console.error("[affiliate/admin/partner-applications] approval email history error:", historyError));
     } else {
-      console.warn("[affiliate/admin/partner-applications] No Firebase UID available for communication history:", applicationId);
+      await recordGlobalEmailCommunication({
+        status: emailSent ? "sent" : "failed",
+        source: "manual",
+        templateId: "partner_approval",
+        subject: "Votre candidature est approuvée — Bienvenue chez Texerra SMS",
+        message: emailSent
+          ? "La candidature commerciale a été approuvée. L'e-mail d'accès et les étapes de signature du contrat ont été envoyés."
+          : "L'e-mail d'approbation commerciale n'a pas pu être envoyé.",
+        recipient: email,
+        recipientName: name,
+        recipientType: "commercial",
+        recipientId: String(commercial.id ?? ""),
+        providerMessageId: approvalEmailMessageId ?? null,
+        createdAt: approvalEmailAttemptAt,
+      }).catch((historyError) => console.error("[affiliate/admin/partner-applications] global email history error:", historyError));
     }
     res.status(200).json({ ok: true, status: "approved", commercial, emailSent, emailError });
   } catch (err) {
@@ -793,6 +807,22 @@ router.post("/admin/partner-applications/:id/resend", requireAffiliateAdmin, asy
         recipientName: String(app.name),
         providerMessageId: resendMessageId,
       }).catch((historyError) => console.error("[affiliate/admin/partner-applications resend] history error:", historyError));
+    } else {
+      await recordGlobalEmailCommunication({
+        status: resendSent ? "sent" : "failed",
+        source: "manual",
+        templateId: "partner_approval",
+        subject: "Votre candidature est approuvée — Bienvenue chez Texerra SMS",
+        message: resendSent
+          ? "Nouvel envoi de l'e-mail d'approbation commerciale."
+          : "La nouvelle tentative d'envoi de l'e-mail d'approbation a échoué.",
+        recipient: String(app.email),
+        recipientName: String(app.name),
+        recipientType: "commercial",
+        recipientId: String(app.commercialId ?? ""),
+        providerMessageId: resendMessageId ?? null,
+        createdAt: resentAt,
+      }).catch((historyError) => console.error("[affiliate/admin/partner-applications resend] global history error:", historyError));
     }
     res.status(200).json({ ok: true, emailSent: true });
   } catch (err) {

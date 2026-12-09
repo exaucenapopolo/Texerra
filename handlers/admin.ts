@@ -2330,40 +2330,146 @@ router.get("/notifications/summary",requireAdmin,async(req:Request,res:Response)
    inAppSentManual:Number(raw.inAppSentManual??0),inAppRead:Number(raw.inAppRead??0),updatedAt:raw.updatedAt??null});
  }catch(error){console.error("Admin notification summary error:",error);res.status(500).json({error:"Impossible de récupérer les statistiques."});}
 });
-router.get("/notifications/logs",requireAdmin,async(req:Request,res:Response)=>{
- try{
-  const date=String(req.query.date??""),channel=String(req.query.channel??"all"),source=String(req.query.source??"all");
-  const pageSize=Math.min(Math.max(Number(req.query.limit??25)||25,1),50);
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(new Date(date+"T12:00:00+01:00").getTime())){res.status(400).json({error:"Date invalide."});return;}
-  if(!["all","notifications","push","in_app","email"].includes(channel)){res.status(400).json({error:"Canal invalide."});return;}
-  if(!["all","automatic","manual"].includes(source)){res.status(400).json({error:"Origine invalide."});return;}
-  const start=new Date(date+"T00:00:00+01:00").toISOString(),end=new Date(new Date(date+"T00:00:00+01:00").getTime()+86400000).toISOString();
-  let query=firestoreDb.collection("admin_contact_logs").where("createdAt",">=",start).where("createdAt","<",end);
-  if(["email","push","in_app"].includes(channel))query=query.where("channel","==",channel);
-  else if(channel==="notifications")query=query.where("channel","in",["push","in_app"]);
-  else query=query.where("channel","in",["push","in_app","email"]);
-  if(source!=="all")query=query.where("source","==",source);
-  query=query.orderBy("createdAt","desc").orderBy(FieldPath.documentId(),"desc");
-  const cursorRaw=String(req.query.cursor??"");
-  if(cursorRaw){
-   let cursor:{createdAt?:string;id?:string};
-   try{cursor=JSON.parse(Buffer.from(cursorRaw,"base64url").toString("utf8"));}
-   catch{res.status(400).json({error:"Curseur invalide."});return;}
-   if(!cursor.createdAt||!cursor.id){res.status(400).json({error:"Curseur incomplet."});return;}
-   query=query.startAfter(cursor.createdAt,cursor.id);
+router.get("/notifications/logs", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const date = String(req.query.date ?? "");
+    const channel = String(req.query.channel ?? "all");
+    const source = String(req.query.source ?? "all");
+    const pageSize = Math.min(Math.max(Number(req.query.limit ?? 25) || 25, 1), 50);
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(new Date(date + "T12:00:00+01:00").getTime())) {
+      res.status(400).json({ error: "Date invalide." });
+      return;
+    }
+    if (!["all", "notifications", "push", "in_app", "email"].includes(channel)) {
+      res.status(400).json({ error: "Canal invalide." });
+      return;
+    }
+    if (!["all", "automatic", "manual"].includes(source)) {
+      res.status(400).json({ error: "Origine invalide." });
+      return;
+    }
+
+    const start = new Date(date + "T00:00:00+01:00").toISOString();
+    const end = new Date(new Date(date + "T00:00:00+01:00").getTime() + 86400000).toISOString();
+    const logsCollection = firestoreDb.collection("admin_contact_logs");
+    let cursorDoc: FirebaseFirestore.QueryDocumentSnapshot | FirebaseFirestore.DocumentSnapshot | null = null;
+    const cursorRaw = String(req.query.cursor ?? "");
+    if (cursorRaw) {
+      let cursor: { createdAt?: string; id?: string };
+      try {
+        cursor = JSON.parse(Buffer.from(cursorRaw, "base64url").toString("utf8"));
+      } catch {
+        res.status(400).json({ error: "Curseur invalide." });
+        return;
+      }
+      if (!cursor.id || cursor.id.length > 180 || !cursor.createdAt) {
+        res.status(400).json({ error: "Curseur incomplet." });
+        return;
+      }
+      cursorDoc = await logsCollection.doc(cursor.id).get();
+      if (!cursorDoc.exists || cursorDoc.data()?.createdAt !== cursor.createdAt) {
+        res.status(400).json({ error: "Cette page d'historique n'est plus disponible. Actualisez le journal." });
+        return;
+      }
+    }
+
+    // On filtre le canal et l'origine après lecture d'une page datée. Cela évite
+    // les index composites fragiles (canal + origine + plage de date) qui
+    // provoquaient l'erreur « impossible de récupérer le journal ».
+    const logs: any[] = [];
+    let scanAfter = cursorDoc;
+    let scannedCount = 0;
+    const SCAN_PAGE_SIZE = 300;
+    const MAX_SCAN_PER_REQUEST = 6000;
+    let reachedEnd = false;
+
+    while (logs.length < pageSize + 1 && scannedCount < MAX_SCAN_PER_REQUEST) {
+      let query: FirebaseFirestore.Query = logsCollection
+        .where("createdAt", ">=", start)
+        .where("createdAt", "<", end)
+        .orderBy("createdAt", "desc");
+      if (scanAfter) query = query.startAfter(scanAfter);
+
+      const page = await query.limit(SCAN_PAGE_SIZE).get();
+      if (page.empty) {
+        reachedEnd = true;
+        break;
+      }
+
+      for (const doc of page.docs) {
+        scannedCount++;
+        scanAfter = doc;
+        const item = doc.data();
+        const itemChannel = String(item.channel ?? "unknown");
+        const itemSource = String(item.source ?? "unknown");
+        const channelMatches = channel === "all"
+          ? ["email", "push", "in_app"].includes(itemChannel)
+          : channel === "notifications"
+            ? ["push", "in_app"].includes(itemChannel)
+            : itemChannel === channel;
+        const sourceMatches = source === "all" || itemSource === source;
+        if (!channelMatches || !sourceMatches) continue;
+
+        logs.push({
+          id: doc.id,
+          userId: item.userId ?? null,
+          commercialId: item.commercialId ?? null,
+          recipientId: item.recipientId ?? null,
+          recipientType: item.recipientType ?? null,
+          channel: itemChannel,
+          status: item.status ?? "unknown",
+          source: itemSource,
+          templateId: item.templateId ?? null,
+          subject: item.subject ?? "",
+          message: item.message ?? "",
+          recipient: item.recipient ?? "",
+          recipientName: item.recipientName ?? "",
+          createdAt: item.createdAt ?? null,
+          notificationId: item.notificationId ?? null,
+          pushSuccessCount: Number(item.pushSuccessCount ?? 0),
+          pushFailureCount: Number(item.pushFailureCount ?? 0),
+          pushReceivedAt: item.pushReceivedAt ?? null,
+          pushOpenedAt: item.pushOpenedAt ?? null,
+          inAppReadAt: item.inAppReadAt ?? null,
+          resendId: item.resendId ?? null,
+          deliveryReason: item.deliveryReason ?? null,
+          orderId: item.orderId ?? null,
+          topupId: item.topupId ?? null,
+        });
+        if (logs.length >= pageSize + 1) break;
+      }
+
+      if (logs.length >= pageSize + 1) break;
+      if (page.docs.length < SCAN_PAGE_SIZE) {
+        reachedEnd = true;
+        break;
+      }
+    }
+
+    const hasMore = logs.length > pageSize;
+    const visibleLogs = logs.slice(0, pageSize);
+    const last = visibleLogs[visibleLogs.length - 1];
+    const nextCursor = hasMore && last
+      ? Buffer.from(JSON.stringify({ createdAt: last.createdAt, id: last.id })).toString("base64url")
+      : null;
+
+    res.json({
+      date,
+      logs: visibleLogs,
+      hasMore,
+      nextCursor,
+      pageSize,
+      scannedCount,
+      scanLimitReached: !reachedEnd && scannedCount >= MAX_SCAN_PER_REQUEST,
+    });
+  } catch (error) {
+    console.error("Admin notification logs error:", error);
+    res.status(500).json({
+      error: "Impossible de récupérer le journal.",
+      details: error instanceof Error ? error.message : String(error),
+    });
   }
-  const snap=await query.limit(pageSize+1).get(),hasMore=snap.docs.length>pageSize,docs=snap.docs.slice(0,pageSize);
-  const logs=docs.map(doc=>{const item=doc.data();return{
-   id:doc.id,userId:item.userId??null,commercialId:item.commercialId??null,recipientType:item.recipientType??null,
-   channel:item.channel??"unknown",status:item.status??"unknown",source:item.source??"unknown",templateId:item.templateId??null,
-   subject:item.subject??"",message:item.message??"",recipient:item.recipient??"",recipientName:item.recipientName??"",
-   createdAt:item.createdAt??null,notificationId:item.notificationId??null,pushSuccessCount:Number(item.pushSuccessCount??0),
-   pushFailureCount:Number(item.pushFailureCount??0),pushReceivedAt:item.pushReceivedAt??null,pushOpenedAt:item.pushOpenedAt??null,
-   inAppReadAt:item.inAppReadAt??null,resendId:item.resendId??null,deliveryReason:item.deliveryReason??null,
-  };});
-  const last=docs[docs.length-1],nextCursor=hasMore&&last?Buffer.from(JSON.stringify({createdAt:last.data().createdAt,id:last.id})).toString("base64url"):null;
-  res.json({date,logs,hasMore,nextCursor,pageSize});
- }catch(error){console.error("Admin notification logs error:",error);res.status(500).json({error:"Impossible de récupérer le journal."});}
 });
 
 
@@ -2459,7 +2565,7 @@ const ADMIN_PAYMENT_METHODS = {
 
 const ADMIN_PAYMENT_PUBLIC_LABELS: Record<keyof typeof ADMIN_PAYMENT_METHODS, string> = {
   payment_mobile_money: "Mobile Money",
-  payment_card: "Cartes bancaires et portefeuilles",
+  payment_card: "Visa, Mastercard et PayPal",
   payment_ashtech: "Paiement Afrique et cryptomonnaie",
 };
 
@@ -2492,11 +2598,25 @@ router.get("/payment-availability", requireAdmin, async (_req: Request, res: Res
   }
 });
 
+function buildPaymentAvailabilityMessage(items: string[]): string {
+  const affected = items.filter(Boolean).join(" ; ");
+  return [
+    "Nous vous informons qu'une interruption temporaire touche actuellement les moyens de paiement suivants : " + affected + ".",
+    "Cette situation concerne uniquement les moyens et les pays indiqués dans cette notification. Les autres options affichées comme disponibles sur la page Recharger votre solde restent utilisables.",
+    "Vous pouvez choisir un autre moyen de paiement disponible depuis votre portefeuille Texerra. Les soldes déjà crédités et les recharges déjà confirmées ne sont pas affectés.",
+    "Si votre compte bancaire ou votre portefeuille mobile a été débité sans que votre solde Texerra soit crédité, évitez de relancer immédiatement une deuxième opération. Contactez notre assistance en transmettant la référence de paiement et, si possible, le reçu de transaction.",
+    "Nos équipes suivent la situation et actualiseront les disponibilités dès le rétablissement. Nous vous prions de nous excuser pour cette gêne et vous remercions pour votre patience.",
+    "Assistance : support@texerra.site · WhatsApp : +1 (242) 454-2961."
+  ].join(" ");
+}
+
 router.put("/payment-availability", requireAdmin, async (req: Request, res: Response) => {
   try {
     if (req.body?.providerKey !== undefined) {
       const providerKey = String(req.body.providerKey || "") as keyof typeof ADMIN_PAYMENT_METHODS;
       const enabled = req.body.enabled;
+      const onlySelected = req.body?.onlySelected === true;
+      const restoreAll = req.body?.countryScopeMode === "all";
       const countryCodesRaw = Array.isArray(req.body.countryCodes)
         ? req.body.countryCodes
         : [req.body.countryCode];
@@ -2508,10 +2628,15 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
       const incomingMethods = req.body.methods;
 
       if (!Object.prototype.hasOwnProperty.call(ADMIN_PAYMENT_METHODS, providerKey)) {
-        res.status(400).json({ error: "Fournisseur de paiement inconnu." });
+        res.status(400).json({ error: "Partenaire de paiement inconnu." });
         return;
       }
-      if (
+      if (restoreAll) {
+        if (onlySelected || incomingMethods !== undefined || countryCodes.length) {
+          res.status(400).json({ error: "La demande de rétablissement de tous les pays est invalide." });
+          return;
+        }
+      } else if (
         typeof enabled !== "boolean" ||
         !countryCodes.length ||
         countryCodes.length > 200 ||
@@ -2521,16 +2646,18 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
         return;
       }
       if (incomingMethods !== undefined &&
-          (countryCodes.length !== 1 || !incomingMethods || typeof incomingMethods !== "object" || Array.isArray(incomingMethods))) {
+          (onlySelected || countryCodes.length !== 1 || !incomingMethods || typeof incomingMethods !== "object" || Array.isArray(incomingMethods))) {
         res.status(400).json({ error: "Les moyens individuels doivent être enregistrés pour un seul pays." });
         return;
       }
 
       const catalogs = await getPaymentProviderCatalogsForAdmin();
       const provider = catalogs.find(item => item.key === providerKey);
-      const selectedCountries = countryCodes.map((code: string) => provider?.countries.find(item => item.code === code));
-      if (!provider || selectedCountries.some(country => !country)) {
-        res.status(400).json({ error: "Un ou plusieurs pays ne figurent pas dans le catalogue actuel du fournisseur." });
+      const selectedCountries = restoreAll
+        ? []
+        : countryCodes.map((code: string) => provider?.countries.find(item => item.code === code));
+      if (!provider || (!restoreAll && selectedCountries.some(country => !country))) {
+        res.status(400).json({ error: "Un ou plusieurs pays ne figurent pas dans le catalogue actuel du partenaire." });
         return;
       }
 
@@ -2550,12 +2677,26 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
       const settingsRef = firestoreDb.collection("platformSettings").doc("paymentMethods");
       const campaignRef = firestoreDb.collection("notification_jobs").doc();
       const confirmNotifications = req.body?.confirmNotifications === true;
-      const paymentLabel = ADMIN_PAYMENT_PUBLIC_LABELS[providerKey];
+      const publicLabel = ADMIN_PAYMENT_PUBLIC_LABELS[providerKey];
       let newlyUnavailableItems: string[] = [];
+      let campaignCountryCodes: string[] = [];
+      let campaignMethodKeys: string[] = [];
       let campaignQueued = false;
+
+      const countryItemLabel = (country: any, methodKeys?: string[]) => {
+        const labels = methodKeys?.length
+          ? country.methods.filter((method: any) => methodKeys.includes(method.key)).map((method: any) => method.label)
+          : country.methods.filter((method: any) => method.enabled !== false).map((method: any) => method.label);
+        const visibleNames = labels.length ? [...new Set(labels)] : [publicLabel];
+        return visibleNames.join(", ") + " — " + country.name;
+      };
+
       await firestoreDb.runTransaction(async transaction => {
         campaignQueued = false;
         newlyUnavailableItems = [];
+        campaignCountryCodes = [];
+        campaignMethodKeys = [];
+
         const snapshot = await transaction.get(settingsRef);
         const current = snapshot.exists ? (snapshot.data() || {}) : {};
         const allCountries = current.countries && typeof current.countries === "object" ? current.countries : {};
@@ -2563,57 +2704,107 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
           ? allCountries[providerKey]
           : {};
         const nextProviderCountries: Record<string, any> = { ...providerCountries };
+        const allScopes = current.countryScopes && typeof current.countryScopes === "object" ? current.countryScopes : {};
+        const previousScope = allScopes[providerKey] && typeof allScopes[providerKey] === "object" ? allScopes[providerKey] : {};
+        const previousMode = previousScope.mode === "selected" ? "selected" : "all";
+        const previousAllowed = new Set<string>(
+          (Array.isArray(previousScope.allowedCountryCodes) ? previousScope.allowedCountryCodes : [])
+            .map((value: unknown) => String(value).trim().toUpperCase())
+        );
+        const wasAvailable = (code: string) => {
+          const stored = providerCountries[code] || {};
+          return previousMode === "selected" ? previousAllowed.has(code) : stored.enabled !== false;
+        };
+        let nextScope: Record<string, any> = { ...previousScope };
+        let campaignHasFullCountry = onlySelected;
 
-        for (const code of countryCodes) {
-          const currentCountry = nextProviderCountries[code] && typeof nextProviderCountries[code] === "object"
-            ? nextProviderCountries[code]
-            : {};
-          const countryMeta = selectedCountries.find(country => country?.code === code)!;
-          if (enabled === false && currentCountry.enabled !== false) {
-            newlyUnavailableItems.push(paymentLabel + " — " + countryMeta.name + " (" + code + ")");
-          }
-
-          if (code === countryCodes[0] && incomingMethods !== undefined) {
-            for (const [methodKey, methodEnabled] of Object.entries(methods)) {
-              if (methodEnabled === false && currentCountry.methods?.[methodKey] !== false) {
-                const methodLabel = countryMeta.methods.find(item => item.key === methodKey)?.label || methodKey;
-                newlyUnavailableItems.push(methodLabel + " — " + countryMeta.name + " (" + code + ")");
-              }
+        if (onlySelected) {
+          const selectedSet = new Set(countryCodes);
+          for (const country of provider.countries) {
+            if (wasAvailable(country.code) && !selectedSet.has(country.code)) {
+              newlyUnavailableItems.push(countryItemLabel(country));
+              campaignCountryCodes.push(country.code);
             }
           }
+          nextScope = { mode: "selected", allowedCountryCodes: countryCodes };
+        } else if (restoreAll) {
+          // On retire uniquement la restriction par liste blanche. Les blocages
+          // individuels précédemment enregistrés restent intacts.
+          nextScope = { mode: "all", allowedCountryCodes: [] };
+        } else {
+          const nextAllowed = new Set(previousAllowed);
+          for (const code of countryCodes) {
+            const currentCountry = nextProviderCountries[code] && typeof nextProviderCountries[code] === "object"
+              ? nextProviderCountries[code]
+              : {};
+            const countryMeta = selectedCountries.find(country => country?.code === code)!;
+            const currentlyAvailable = wasAvailable(code);
 
-          nextProviderCountries[code] = {
-            ...currentCountry,
-            enabled,
-            ...(code === countryCodes[0] && incomingMethods !== undefined
-              ? { methods: { ...(currentCountry.methods || {}), ...methods } }
-              : {}),
-          };
+            if (previousMode === "selected") {
+              if (enabled) nextAllowed.add(code);
+              else nextAllowed.delete(code);
+            } else {
+              nextProviderCountries[code] = { ...currentCountry, enabled };
+            }
+
+            if (!enabled && currentlyAvailable) {
+              newlyUnavailableItems.push(countryItemLabel(countryMeta));
+              campaignCountryCodes.push(code);
+              campaignHasFullCountry = true;
+            }
+
+            if (code === countryCodes[0] && incomingMethods !== undefined) {
+              const nextMethods = { ...(currentCountry.methods || {}), ...methods };
+              const newlyDisabledMethods: string[] = [];
+              for (const [methodKey, methodEnabled] of Object.entries(methods)) {
+                if (methodEnabled === false && currentCountry.methods?.[methodKey] !== false && currentlyAvailable) {
+                  newlyDisabledMethods.push(methodKey);
+                  const methodLabel = countryMeta.methods.find(item => item.key === methodKey)?.label || methodKey;
+                  newlyUnavailableItems.push(methodLabel + " — " + countryMeta.name);
+                }
+              }
+              if (newlyDisabledMethods.length) {
+                campaignCountryCodes.push(code);
+                campaignMethodKeys.push(...newlyDisabledMethods);
+              }
+              nextProviderCountries[code] = {
+                ...(nextProviderCountries[code] || currentCountry),
+                methods: nextMethods,
+              };
+            }
+          }
+          if (previousMode === "selected") {
+            nextScope = { mode: "selected", allowedCountryCodes: [...nextAllowed] };
+          }
         }
+
+        const uniqueCountryCodes = [...new Set(campaignCountryCodes)];
+        const uniqueItems = [...new Set(newlyUnavailableItems)];
+        campaignCountryCodes = uniqueCountryCodes;
+        campaignMethodKeys = campaignHasFullCountry ? [] : [...new Set(campaignMethodKeys)];
 
         transaction.set(settingsRef, {
           countries: {
             ...allCountries,
             [providerKey]: nextProviderCountries,
           },
+          countryScopes: {
+            ...allScopes,
+            [providerKey]: nextScope,
+          },
           updatedAt: FieldValue.serverTimestamp(),
         }, { merge: true });
 
-        if (confirmNotifications && newlyUnavailableItems.length > 0) {
-          const campaignMessage =
-            "Le moyen de paiement " + paymentLabel + " est temporairement indisponible pour : " +
-            newlyUnavailableItems.join(", ") + ". Nous vous prions de nous excuser pour la gêne occasionnée. " +
-            "Nos équipes travaillent avec notre partenaire de paiement afin de rétablir le service. " +
-            "Vous serez informé dès que la disponibilité sera rétablie.";
+        if (confirmNotifications && uniqueItems.length > 0) {
+          const campaignMessage = buildPaymentAvailabilityMessage(uniqueItems);
           transaction.create(campaignRef, {
             type: "payment_availability",
             status: "pending",
             providerKey,
-            providerName: "notre partenaire de paiement",
-            countryCodes,
-            methodKeys: Object.entries(methods).filter(([, methodEnabled]) => methodEnabled === false).map(([methodKey]) => methodKey),
-            affectedItems: newlyUnavailableItems,
-            title: "Information sur la disponibilité des paiements",
+            countryCodes: campaignCountryCodes,
+            methodKeys: campaignMethodKeys.map(value => value.toLowerCase()),
+            affectedItems: uniqueItems,
+            title: "Information importante sur vos moyens de paiement",
             message: campaignMessage,
             emailCompleted: false,
             pushCompleted: false,
@@ -2665,18 +2856,15 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
       }, { merge: true });
 
       if (confirmNotifications && becameUnavailable) {
-        const campaignMessage =
-          publicLabel + " est temporairement indisponible. Nous vous prions de nous excuser pour la gêne occasionnée. " +
-          "Nos équipes travaillent avec notre partenaire de paiement afin de rétablir le service. " +
-          "Vous serez informé dès que la disponibilité sera rétablie.";
+        const custom = message ? " Précision : " + message : "";
+        const campaignMessage = buildPaymentAvailabilityMessage([publicLabel]) + custom;
         transaction.create(campaignRef, {
           type: "payment_availability",
           status: "pending",
           providerKey: key,
-          providerName: "notre partenaire de paiement",
           countryCodes: [],
           affectedItems: [publicLabel],
-          title: "Information sur la disponibilité des paiements",
+          title: "Information importante sur vos moyens de paiement",
           message: campaignMessage,
           emailCompleted: false,
           pushCompleted: false,

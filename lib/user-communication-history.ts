@@ -38,6 +38,62 @@ function addEntryDelta(target:Record<string,number>,entry:CountableEntry|null|un
 }
 
 /** Journal global et agrégat quotidien mis à jour dans une même transaction. */
+
+export interface GlobalEmailCommunicationEntry {
+  status: "sent" | "failed";
+  source?: "automatic" | "manual";
+  templateId?: string;
+  subject: string;
+  message?: string;
+  recipient: string;
+  recipientName?: string;
+  recipientType?: string;
+  recipientId?: string;
+  providerMessageId?: string | null;
+  createdAt?: string;
+}
+
+/**
+ * Journalise aussi les e-mails opérationnels adressés à l'équipe ou à un
+ * destinataire qui ne possède pas de compte utilisateur Texerra.
+ */
+export async function recordGlobalEmailCommunication(entry: GlobalEmailCommunicationEntry): Promise<string> {
+  const createdAt = entry.createdAt ?? new Date().toISOString();
+  const parsed = new Date(createdAt);
+  const dateKey = notificationDateKey(Number.isNaN(parsed.getTime()) ? new Date() : parsed);
+  const source = entry.source ?? "automatic";
+  const ref = firestoreDb.collection("admin_contact_logs").doc();
+  const statsRef = firestoreDb.collection("admin_notification_daily_stats").doc(dateKey);
+  const record = {
+    channel: "email",
+    status: entry.status,
+    source,
+    templateId: String(entry.templateId ?? "system_email").slice(0, 80),
+    subject: String(entry.subject ?? "").slice(0, 180),
+    message: String(entry.message ?? "").slice(0, 12000),
+    recipient: String(entry.recipient ?? ""),
+    recipientName: String(entry.recipientName ?? ""),
+    ...(entry.recipientType ? { recipientType: String(entry.recipientType).slice(0, 40) } : {}),
+    ...(entry.recipientId ? { recipientId: String(entry.recipientId) } : {}),
+    ...(entry.providerMessageId ? { resendId: entry.providerMessageId } : {}),
+    createdAt,
+    dateKey,
+  };
+  const statusPrefix = entry.status === "sent" ? "emailSent" : "emailFailed";
+  const sourceSuffix = source === "manual" ? "Manual" : "Automatic";
+
+  await firestoreDb.runTransaction(async transaction => {
+    transaction.create(ref, record);
+    transaction.set(statsRef, {
+      [statusPrefix]: FieldValue.increment(1),
+      [statusPrefix + sourceSuffix]: FieldValue.increment(1),
+      updatedAt: createdAt,
+    }, { merge: true });
+  });
+
+  return ref.id;
+}
+
 export async function recordUserCommunication(userId:string,entry:UserCommunicationEntry):Promise<string>{
   if(!userId)throw new Error("Identifiant utilisateur manquant pour l’historique de communication.");
   const userRef=firestoreDb.collection("users").doc(userId),history=userRef.collection("contactHistory");

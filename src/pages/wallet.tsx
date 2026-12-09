@@ -1157,6 +1157,7 @@ export default function WalletPage() {
   const { data: paymentAvailability } = useQuery<{
     items: Record<string, { enabled: boolean; message: string }>;
     countries?: Record<string, Record<string, { enabled?: boolean; methods?: Record<string, boolean> }>>;
+    countryScopes?: Record<string, { mode?: "all" | "selected"; allowedCountryCodes?: string[] }>;
   }>({
     queryKey: ["/api/topups/availability"],
     queryFn: async () => {
@@ -1302,8 +1303,16 @@ export default function WalletPage() {
   const isCardMethod = paymentMethod === "visa" || paymentMethod === "mastercard" || paymentMethod === "paypal";
   const isPaymentOptionEnabled = (key: string) => paymentAvailability?.items?.[key]?.enabled !== false;
   const paymentMaintenanceMessage = (key: string) => paymentAvailability?.items?.[key]?.message || "Ce moyen de paiement est temporairement indisponible.";
-  const isProviderCountryEnabled = (providerKey: string, code: string) =>
-    !code || paymentAvailability?.countries?.[providerKey]?.[code]?.enabled !== false;
+  const isProviderCountryEnabled = (providerKey: string, code: string) => {
+    if (!code) return true;
+    const scope = paymentAvailability?.countryScopes?.[providerKey];
+    if (scope?.mode === "selected") {
+      const allowed = (scope.allowedCountryCodes || []).map(value => String(value).trim().toUpperCase());
+      if (!allowed.includes(code.toUpperCase())) return false;
+      return true;
+    }
+    return paymentAvailability?.countries?.[providerKey]?.[code]?.enabled !== false;
+  };
   const isProviderMethodEnabled = (providerKey: string, code: string, methodKey: string) =>
     !code || (
       paymentAvailability?.countries?.[providerKey]?.[code]?.enabled !== false &&

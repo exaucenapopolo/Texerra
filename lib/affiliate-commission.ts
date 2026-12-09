@@ -22,7 +22,7 @@
 import { firestoreDb } from "./firebase-admin.js";
 import { getAttribution } from "./affiliate-attribution.js";
 import { sendCommissionEarnedEmail } from "./mailer.js";
-import { recordUserCommunication } from "./user-communication-history.js";
+import { recordUserCommunication, recordGlobalEmailCommunication } from "./user-communication-history.js";
 
 export interface Commission {
   id: string;
@@ -218,7 +218,18 @@ export async function createCommissionForOrder(
           orderId,
         }).catch((historyError) => console.warn("[commission] Email history error:", historyError));
       } else {
-        console.warn("[commission] No Firebase UID available for commission email history:", commercialUserId);
+        await recordGlobalEmailCommunication({
+          status: sent ? "sent" : "failed",
+          source: "automatic",
+          templateId: "commission_earned",
+          subject: "Une nouvelle commission vient d'être générée — Texerra SMS",
+          message: "Une commande attribuée a généré une commission. Consultez l'espace commercial pour le détail.",
+          recipient: String(commercialData.email),
+          recipientName: String(commercialData.name ?? ""),
+          recipientType: "commercial",
+          recipientId: String(commercialData.id ?? attribution.commercialId ?? ""),
+          createdAt: new Date().toISOString(),
+        }).catch((historyError) => console.warn("[commission] Global email history error:", historyError));
       }
     } catch (emailError) {
       console.warn("[commission] Email de félicitations non envoyé :", emailError);
@@ -235,6 +246,19 @@ export async function createCommissionForOrder(
           recipientName: String(commercialData.name ?? ""),
           orderId,
         }).catch((historyError) => console.warn("[commission] Email failure history error:", historyError));
+      } else {
+        await recordGlobalEmailCommunication({
+          status: "failed",
+          source: "automatic",
+          templateId: "commission_earned",
+          subject: "Une nouvelle commission vient d'être générée — Texerra SMS",
+          message: "Une nouvelle commande attribuée a généré une commission, mais l'e-mail de notification n'a pas pu être transmis.",
+          recipient: String(commercialData.email),
+          recipientName: String(commercialData.name ?? ""),
+          recipientType: "commercial",
+          recipientId: String(commercialData.id ?? ""),
+          createdAt: new Date().toISOString(),
+        }).catch((historyError) => console.warn("[commission] Global email failure history error:", historyError));
       }
     }
   }

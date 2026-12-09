@@ -142,8 +142,18 @@ async function assertPaymentCountryMethodEnabled(providerKey: PaymentAvailabilit
   const code = String(countryIso || "").trim().toUpperCase();
   if (!code) return;
   const settings = await readPaymentAvailabilitySettings();
+  const scope = settings.countryScopes?.[providerKey] || {};
+  if (scope.mode === "selected") {
+    const allowed = new Set((Array.isArray(scope.allowedCountryCodes) ? scope.allowedCountryCodes : [])
+      .map((value: unknown) => String(value).trim().toUpperCase()));
+    if (!allowed.has(code)) {
+      const error = new Error("Ce moyen de paiement n'est pas disponible dans le pays sélectionné pour le moment.") as Error & { maintenance?: boolean };
+      error.maintenance = true;
+      throw error;
+    }
+  }
   const country = settings.countries?.[providerKey]?.[code];
-  if (country?.enabled === false) {
+  if (scope.mode !== "selected" && country?.enabled === false) {
     const error = new Error("Les paiements sont temporairement indisponibles dans ce pays.") as Error & { maintenance?: boolean };
     error.maintenance = true;
     throw error;
@@ -461,7 +471,7 @@ const PAYMENT_COUNTRY_NAMES: Record<string, string> = {
 
 type AdminPaymentMethod = { key: string; label: string; enabled: boolean };
 type AdminPaymentCountry = { code: string; name: string; currency: string; enabled: boolean; methods: AdminPaymentMethod[] };
-type AdminPaymentProvider = { key: PaymentAvailabilityKey; label: string; description: string; countries: AdminPaymentCountry[] };
+type AdminPaymentProvider = { key: PaymentAvailabilityKey; label: string; description: string; availabilityMode: "all" | "selected"; allowedCountryCodes: string[]; countries: AdminPaymentCountry[] };
 const NELSIUS_COUNTRIES_CACHE_REF = () => firestoreDb.collection("platformSettings").doc("nelsiusCountries");
 let nelsiusCountriesCache: {
   expiresAt: number;
@@ -522,6 +532,7 @@ async function getNelsiusCountries(forceRefresh = false, allowStale = true) {
 export async function getPaymentProviderCatalogsForAdmin(): Promise<AdminPaymentProvider[]> {
   const settings = await readPaymentAvailabilitySettings();
   const savedCountries = settings.countries || {};
+  const savedScopes = settings.countryScopes || {};
   const localCountries = Object.entries(BUYER_CURRENCY).map(([code, info]) => ({
     code, name: PAYMENT_COUNTRY_NAMES[code] || code, currency: info.currency,
   }));
@@ -532,10 +543,26 @@ export async function getPaymentProviderCatalogsForAdmin(): Promise<AdminPayment
   ): AdminPaymentCountry => {
     const stored = savedCountries?.[providerKey]?.[country.code] || {};
     const storedMethods = stored.methods || {};
+    const scope = savedScopes?.[providerKey] || {};
+    const availabilityMode = scope.mode === "selected" ? "selected" : "all";
+    const allowedCountryCodes = Array.isArray(scope.allowedCountryCodes)
+      ? scope.allowedCountryCodes.map((value: unknown) => String(value).trim().toUpperCase())
+      : [];
     return {
       ...country,
-      enabled: stored.enabled !== false,
+      enabled: availabilityMode === "selected"
+        ? allowedCountryCodes.includes(country.code)
+        : stored.enabled !== false,
       methods: methods.map(method => ({ ...method, enabled: storedMethods[method.key] !== false })),
+    };
+  };
+  const providerScope = (providerKey: PaymentAvailabilityKey) => {
+    const scope = savedScopes?.[providerKey] || {};
+    return {
+      availabilityMode: scope.mode === "selected" ? "selected" as const : "all" as const,
+      allowedCountryCodes: Array.isArray(scope.allowedCountryCodes)
+        ? scope.allowedCountryCodes.map((value: unknown) => String(value).trim().toUpperCase())
+        : [],
     };
   };
 
@@ -555,6 +582,7 @@ export async function getPaymentProviderCatalogsForAdmin(): Promise<AdminPayment
       key: "payment_mobile_money",
       label: "Mobile Money — AccountPe",
       description: "Pays et disponibilité du paiement Mobile Money.",
+      ...providerScope("payment_mobile_money"),
       countries: localCountries.map(country => withStoredAvailability("payment_mobile_money", country, [
         { key: "mobile_money", label: "Mobile Money" },
       ])),
@@ -563,6 +591,7 @@ export async function getPaymentProviderCatalogsForAdmin(): Promise<AdminPayment
       key: "payment_card",
       label: "Cartes bancaires — NelsiusPay",
       description: "Pays chargés en temps réel depuis le catalogue du fournisseur, avec réglage par marque.",
+      ...providerScope("payment_card"),
       countries: nelsiusCountries.map(country => withStoredAvailability("payment_card", country, [
         { key: "visa", label: "Visa" },
         { key: "mastercard", label: "Mastercard" },
@@ -573,6 +602,7 @@ export async function getPaymentProviderCatalogsForAdmin(): Promise<AdminPayment
       key: "payment_ashtech",
       label: "Paiement Afrique et cryptomonnaie — AshTech Pay",
       description: "Pays et moyens de paiement chargés depuis le catalogue du fournisseur.",
+      ...providerScope("payment_ashtech"),
       countries: thirdProviderCountries.map(country => withStoredAvailability("payment_ashtech", country, country.operators.map(operator => ({
         key: operator, label: operator,
       })))),
@@ -679,7 +709,7 @@ router.get("/availability", async (_req, res) => {
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
   try {
     const settings = await readPaymentAvailabilitySettings();
-    res.json({ items: normalizePaymentAvailability(settings), countries: settings.countries || {} });
+    res.json({ items: normalizePaymentAvailability(settings), countries: settings.countries || {}, countryScopes: settings.countryScopes || {} });
   } catch (error) {
     console.error("[topups] Payment availability read error:", error);
     res.status(503).json({ error: "Impossible de charger les moyens de paiement." });

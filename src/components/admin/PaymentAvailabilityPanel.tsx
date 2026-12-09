@@ -20,6 +20,8 @@ type PaymentProvider = {
   key: string;
   label: string;
   description: string;
+  availabilityMode: "all" | "selected";
+  allowedCountryCodes: string[];
   countries: ProviderCountry[];
 };
 
@@ -57,6 +59,8 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
     countryCodes: string[];
     enabled: boolean;
     methods?: Record<string, boolean>;
+    onlySelected?: boolean;
+    countryScopeMode?: "all";
   } | null>(null);
   const [pendingGlobalItem, setPendingGlobalItem] = useState<PaymentItem | null>(null);
   const [loading, setLoading] = useState(true);
@@ -195,10 +199,10 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
   };
 
   const commitCountryChange = async (
-    change: { countryCodes: string[]; enabled: boolean; methods?: Record<string, boolean> },
+    change: { countryCodes: string[]; enabled: boolean; methods?: Record<string, boolean>; onlySelected?: boolean; countryScopeMode?: "all" },
     confirmNotifications: boolean
   ) => {
-    if (!selectedProvider || !change.countryCodes.length) return;
+    if (!selectedProvider || (!change.countryCodes.length && change.countryScopeMode !== "all")) return;
     setCountrySaving(true);
     setError("");
     setNotice("");
@@ -211,9 +215,12 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
         },
         body: JSON.stringify({
           providerKey: selectedProvider.key,
-          countryCodes: change.countryCodes,
-          enabled: change.enabled,
-          ...(change.methods ? { methods: change.methods } : {}),
+          ...(change.countryScopeMode === "all" ? { countryScopeMode: "all" } : {
+            countryCodes: change.countryCodes,
+            enabled: change.enabled,
+            ...(change.onlySelected ? { onlySelected: true } : {}),
+            ...(change.methods ? { methods: change.methods } : {}),
+          }),
           confirmNotifications,
         }),
       });
@@ -224,9 +231,14 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
       const names = selectedProvider.countries
         .filter(country => change.countryCodes.includes(country.code))
         .map(country => country.name);
+      const actionLabel = change.onlySelected
+        ? " : disponibilité limitée aux pays sélectionnés."
+        : change.countryScopeMode === "all"
+          ? " : limite par sélection retirée. Les blocages individuels sont conservés."
+          : (change.enabled ? " : disponibilité enregistrée." : " : indisponibilité enregistrée.");
       setNotice(
-        (names.length > 1 ? names.length + " pays" : (names[0] || "Pays")) +
-        (change.enabled ? " : disponibilité enregistrée." : " : indisponibilité enregistrée.") +
+        (change.countryScopeMode === "all" ? "Tous les pays du catalogue" : (names.length > 1 ? names.length + " pays" : (names[0] || "Pays"))) +
+        actionLabel +
         (data.campaignQueued ? " Les notifications et les e-mails d'information sont mis en file d'envoi." : "")
       );
       setPendingCountryChange(null);
@@ -242,12 +254,13 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
     countryCodes: string[];
     enabled: boolean;
     methods?: Record<string, boolean>;
+    onlySelected?: boolean;
   }) => {
     if (!change.countryCodes.length) {
       setError("Sélectionnez au moins un pays.");
       return;
     }
-    if (!change.enabled || Object.values(change.methods || {}).some(methodEnabled => methodEnabled === false)) {
+    if (change.onlySelected || !change.enabled || Object.values(change.methods || {}).some(methodEnabled => methodEnabled === false)) {
       setPendingCountryChange(change);
       return;
     }
@@ -265,6 +278,14 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
 
   const applySelectedCountries = (enabled: boolean) => {
     beginCountryChange({ countryCodes: selectedCountryCodes, enabled });
+  };
+
+  const limitToSelectedCountries = () => {
+    beginCountryChange({ countryCodes: selectedCountryCodes, enabled: true, onlySelected: true });
+  };
+
+  const restoreAllCountries = () => {
+    void commitCountryChange({ countryCodes: [], enabled: true, countryScopeMode: "all" }, false);
   };
 
   const confirmCountryChange = () => {
@@ -406,6 +427,28 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
                 {selectedProvider && (
                   <>
                     <p className="text-xs text-slate-500">{selectedProvider.description}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2.5">
+                      <div>
+                        <p className="text-xs font-semibold text-slate-800">
+                          {selectedProvider.availabilityMode === "selected" ? "Mode limité aux pays sélectionnés" : "Catalogue complet avec exceptions manuelles"}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {selectedProvider.availabilityMode === "selected"
+                            ? selectedProvider.allowedCountryCodes.length + " pays autorisés pour ce partenaire."
+                            : "Les exceptions manuelles par pays restent appliquées."}
+                        </p>
+                      </div>
+                      {selectedProvider.availabilityMode === "selected" && (
+                        <button
+                          type="button"
+                          onClick={restoreAllCountries}
+                          disabled={countrySaving || !!savingKey}
+                          className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                        >
+                          Retirer la limite par sélection
+                        </button>
+                      )}
+                    </div>
                     <div className="rounded-xl border border-slate-200 p-3">
                       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                         <div>
@@ -457,6 +500,14 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
                           className="rounded-lg border border-emerald-200 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
                         >
                           Rendre disponibles
+                        </button>
+                        <button
+                          type="button"
+                          onClick={limitToSelectedCountries}
+                          disabled={!selectedCountryCodes.length || countrySaving || !!savingKey}
+                          className="rounded-lg border border-blue-200 px-3 py-2 text-xs font-bold text-blue-800 hover:bg-blue-50 disabled:opacity-50"
+                        >
+                          Uniquement ces pays
                         </button>
                         <button
                           type="button"
@@ -571,9 +622,9 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
               Après confirmation, le réglage sera enregistré et l'information sera mise en file d'envoi.
             </p>
             <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
-              Nous vous prions de nous excuser pour la gêne occasionnée. Nos équipes travaillent avec
-              notre partenaire de paiement afin de rétablir le service. Les utilisateurs concernés seront
-              informés dès que la disponibilité sera rétablie.
+              {pendingGlobalItem.message} Vous pouvez choisir une autre option affichée comme disponible sur la page de recharge.
+              Les soldes déjà crédités ne sont pas concernés. Si un débit a été effectué sans crédit, invitez le client
+              à transmettre sa référence de transaction à l'assistance.
               <p className="mt-2 text-xs">
                 Notification dans l'application et push aux comptes ayant activé les notifications.
                 E-mail réservé aux comptes ayant déjà effectué une tentative de paiement, avec un maximum
@@ -614,26 +665,36 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
               Confirmer la notification de maintenance
             </h3>
             <p className="mt-2 text-sm leading-6 text-slate-600">
-              Vous allez enregistrer une indisponibilité pour les éléments sélectionnés chez
-              {" "}{selectedProvider.label}. Après confirmation, le réglage sera enregistré et la campagne
-              d'information sera mise en file d'envoi.
-            </p>
+              {pendingCountryChange.onlySelected
+                ? "Vous allez limiter ce moyen de paiement aux pays cochés. Les autres pays actuellement accessibles deviendront indisponibles pour ce partenaire, sans modifier les réglages globaux ni les autres partenaires."
+                : <>Vous allez enregistrer une indisponibilité pour les éléments sélectionnés chez {" "}{selectedProvider.label}. Après confirmation, le réglage sera enregistré et la campagne d'information sera mise en file d'envoi.</>}
+              </p>
             <div className="mt-3 max-h-28 overflow-y-auto rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
-              {selectedProvider.countries
-                .filter(country => pendingCountryChange.countryCodes.includes(country.code))
-                .map(country => country.name + " (" + country.code + ")")
-                .join(", ")}
-              {pendingCountryChange.methods && Object.entries(pendingCountryChange.methods)
-                .filter(([, enabled]) => enabled === false)
-                .map(([key]) => selectedCountry?.methods.find(method => method.key === key)?.label || key)
-                .join(", ")}
+              {pendingCountryChange.onlySelected
+                ? selectedProvider.countries
+                    .filter(country => country.enabled && !pendingCountryChange.countryCodes.includes(country.code))
+                    .map(country => (country.methods.filter(method => method.enabled).map(method => method.label).join(", ") || "Moyens de paiement") + " — " + country.name + " (" + country.code + ")")
+                    .join(" ; ") || "Aucun autre pays ne sera retiré."
+                : selectedProvider.countries
+                    .filter(country => pendingCountryChange.countryCodes.includes(country.code))
+                    .map(country => {
+                      const disabledMethods = pendingCountryChange.methods
+                        ? Object.entries(pendingCountryChange.methods).filter(([, enabled]) => enabled === false).map(([key]) => key)
+                        : [];
+                      const labels = disabledMethods.length
+                        ? country.methods.filter(method => disabledMethods.includes(method.key)).map(method => method.label)
+                        : country.methods.filter(method => method.enabled).map(method => method.label);
+                      return (labels.join(", ") || "Moyen de paiement") + " — " + country.name + " (" + country.code + ")";
+                    })
+                    .join(" ; ")}
             </div>
             <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
-              <strong>Aperçu du message :</strong>
+              <strong>Aperçu du message destiné aux clients :</strong>
               <p className="mt-1">
-                Nous vous informons que le service de paiement sélectionné est temporairement indisponible.
-                Nous sommes désolés pour la gêne occasionnée. Nos équipes travaillent avec notre partenaire
-                de paiement pour rétablir le service. Vous serez informé dès que la disponibilité sera rétablie.
+                {pendingCountryChange.onlySelected
+                  ? "Dès maintenant, seuls les pays indiqués comme autorisés resteront disponibles. Les autres pays de ce moyen de paiement seront temporairement bloqués."
+                  : "Nous vous informons que les moyens de paiement et les pays indiqués ci-dessus sont temporairement indisponibles. Les autres moyens affichés comme disponibles sur la page de recharge restent utilisables."}
+                {" "}Les soldes déjà crédités ne sont pas concernés. En cas de débit sans crédit, le client devra contacter l’assistance avec sa référence de transaction.
               </p>
               <p className="mt-2 text-xs">
                 Notification dans l'application et push aux comptes concernés ayant activé les notifications.

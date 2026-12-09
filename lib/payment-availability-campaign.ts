@@ -93,9 +93,9 @@ async function processCampaignEmails(jobRef: DocumentReference, job: Record<stri
   let quotaBlocked = false;
   let prepared = 0;
   const dateKey = notificationDateKey();
-  const providerName = String(job.providerName ?? "notre partenaire de paiement");
   const affectedItems = Array.isArray(job.affectedItems) ? job.affectedItems.map(String) : [];
   const message = String(job.message ?? "");
+  const subject = String(job.title ?? "Information importante sur vos moyens de paiement");
 
   const outgoing: Array<{ userId: string; email: string; name: string }> = [];
   while (cursor < candidates.length && reservedCount < EMAIL_CAMPAIGN_LIMIT) {
@@ -130,9 +130,9 @@ async function processCampaignEmails(jobRef: DocumentReference, job: Record<stri
       const sent = await sendPaymentAvailabilityEmail({
         to: recipient.email,
         name: recipient.name,
-        providerName,
         affectedItems,
         message,
+        subject,
       });
       await recordUserCommunication(recipient.userId, {
         channel: "email",
@@ -140,7 +140,7 @@ async function processCampaignEmails(jobRef: DocumentReference, job: Record<stri
         source: "automatic",
         eventKey: "payment-availability-" + String(job.id ?? jobRef.id),
         templateId: "payment_availability",
-        subject: "Information sur la disponibilité des paiements — Texerra",
+        subject,
         message: sent ? message : "L'e-mail d'information sur la disponibilité des paiements n'a pas abouti.",
         recipient: recipient.email,
         recipientName: recipient.name,
