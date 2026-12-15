@@ -1051,6 +1051,9 @@ router.get("/topups", requireAdmin, async (req: Request, res: Response) => {
         creditSource: d.creditSource === "manual_admin" || d.manualCreditAt ? "manual_admin" : "provider",
         manualCreditAt: d.manualCreditAt ?? null,
         manualCreditReason: d.manualCreditReason ?? null,
+        creditedAt: d.creditedAt ?? null,
+        requestedAmountEur: num(d.requestedAmountEur) ?? num(d.amountEurNum) ?? num(d.amountEur, 0) ?? 0,
+        adminStatusChangeReason: d.adminStatusChangeReason ?? null,
         createdAt: getCreatedAtIso(d.createdAt),
       };
     });
@@ -1298,6 +1301,45 @@ router.get("/users", requireAdmin, async (req: Request, res: Response) => {
 /* ────────────────────────────────────────────────────────────────── */
 /* GET /api/admin/users/:id — fiche détaillée à la demande             */
 /* ────────────────────────────────────────────────────────────────── */
+router.patch("/users/:id/balance", requireAdmin, async (req: Request, res: Response) => {
+  const userId = String(req.params.id ?? "").trim();
+  const rawBalance = req.body?.balance;
+  const reason = String(req.body?.reason ?? "").trim().slice(0, 1000);
+  const parsedBalance = Number(rawBalance);
+  if (!userId) { res.status(400).json({ error: "Identifiant utilisateur manquant." }); return; }
+  if (!Number.isFinite(parsedBalance) || parsedBalance < 0 || parsedBalance > 1_000_000_000) {
+    res.status(400).json({ error: "Saisissez un solde valide, positif ou nul." }); return;
+  }
+  if (reason.length < 5) { res.status(400).json({ error: "Ajoutez un motif d’au moins 5 caractères pour tracer cette modification." }); return; }
+  try {
+    const userRef = firestoreDb.collection("users").doc(userId);
+    const auditRef = firestoreDb.collection("admin_balance_adjustments").doc();
+    const adminUser = (req as any).firebaseUser || {};
+    const now = new Date().toISOString();
+    let previousBalance = 0;
+    const nextBalance = Number(parsedBalance.toFixed(4));
+    await firestoreDb.runTransaction(async (transaction) => {
+      const userSnap = await transaction.get(userRef);
+      if (!userSnap.exists) throw new Error("Utilisateur introuvable.");
+      const current = Number.parseFloat(String(userSnap.data()?.balance ?? "0"));
+      previousBalance = Number.isFinite(current) ? current : 0;
+      transaction.update(userRef, { balance: nextBalance.toFixed(4), updatedAt: now });
+      transaction.set(auditRef, {
+        id: auditRef.id, userId, action: "set_balance",
+        previousBalance, newBalance: nextBalance,
+        delta: Number((nextBalance - previousBalance).toFixed(4)),
+        reason, adminUid: String(adminUser.uid || ""), adminEmail: String(adminUser.email || ""),
+        createdAt: now,
+      });
+    });
+    res.json({ ok: true, userId, previousBalance, balance: nextBalance, reason });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Impossible de modifier le solde.";
+    console.error("[admin:user:balance]", userId, error);
+    res.status(/introuvable/i.test(message) ? 404 : 500).json({ error: message });
+  }
+});
+
 router.get("/users/:id/profile", requireAdmin, async (req: Request, res: Response) => {
   const id = String(req.params.id ?? "").trim();
   if (!id) { res.status(400).json({ error: "Identifiant utilisateur manquant." }); return; }
