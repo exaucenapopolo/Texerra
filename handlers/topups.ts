@@ -2055,7 +2055,7 @@ router.post("/admin/:id/credit", requireAdmin, async (req, res) => {
           adminDecisionNote: customerNote || null, decisionAt: now, resolvedAt: now,
           lastMessage: "Recharge créditée manuellement par l’administration.", lastMessageAt: now, updatedAt: now }, { merge: true });
         transaction.set(messageRef, { id: messageRef.id, authorId: adminUid, authorRole: "support",
-          authorName: "Équipe Texerra", message: "Après vérification, nous avons crédité manuellement " + creditedAmount.toFixed(2) + " € sur votre portefeuille. Votre recharge est maintenant marquée comme créditée." + (customerNote ? "\\n\\nNote de l’équipe :\\n" + customerNote : ""),
+          authorName: "Équipe Texerra", message: "Après vérification, nous avons crédité manuellement " + creditedAmount.toFixed(2) + " € sur votre portefeuille. Votre recharge est maintenant marquée comme créditée." + (customerNote ? "\n\nNote de l’équipe :\n" + customerNote : ""),
           createdAt: now, resolution: "manual_credit" });
       }
     });
@@ -2069,7 +2069,7 @@ router.post("/admin/:id/credit", requireAdmin, async (req, res) => {
           to: String(userDoc.data()?.email),
           name: String(userDoc.data()?.name || "Client"),
           subject: "Votre réclamation de dépôt a été acceptée",
-          message: "Après vérification, votre dépôt a été crédité manuellement à hauteur de " + creditedAmount.toFixed(2) + " €.\\n\\nNote de l’équipe :\\n" + customerNote,
+          message: "Après vérification, votre dépôt a été crédité manuellement à hauteur de " + creditedAmount.toFixed(2) + " €.\n\nNote de l’équipe :\n" + customerNote,
           dashboardUrl: "https://www.texerra.site/wallet",
         }).catch((error) => console.error("[topups/admin:credit] customer note email error:", error));
       }
