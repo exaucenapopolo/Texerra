@@ -361,6 +361,35 @@ export async function sendAdminContactEmail(opts: {
 }
 
 
+export async function sendAdminNotificationEmail(opts: {
+  subject: string;
+  message: string;
+  dashboardUrl?: string;
+}): Promise<{ success: boolean; id?: string }> {
+  const recipient = "exaucenapopolo2@gmail.com";
+  if (!process.env.RESEND_API_KEY) throw new Error("RESEND_API_KEY n'est pas configurée sur le serveur.");
+  const safeSubject = escapeHtml(opts.subject);
+  const safeMessage = escapeHtml(opts.message || "").replace(/\\n/g, "<br/>");
+  const body = `${h1("Nouvelle activité à traiter")}` +
+    `<p style="margin:0 0 15px;font-size:14px;line-height:1.8;color:#3f4852;white-space:pre-wrap;">${safeMessage}</p>`;
+  const dashboardUrl = opts.dashboardUrl || "https://www.texerra.site/admin";
+  const { data, error } = await resend.emails.send({
+    from: FROM,
+    replyTo: SUPPORT_EMAIL,
+    to: recipient,
+    subject: opts.subject,
+    html: shell(safeSubject, "admin-alert", body, dashboardUrl),
+    text: opts.message,
+  });
+  if (error) {
+    logger.warn({ error, to: recipient, subject: opts.subject }, "Admin notification email failed");
+    throw new Error("Resend n'a pas pu notifier l'administration.");
+  }
+  logger.info({ to: recipient, subject: opts.subject }, "Admin notification email sent");
+  return { success: true, id: data?.id };
+}
+
+
 // ─── Candidature d'agent commercial : notification équipe + accusé réception ──
 
 export async function sendPartnerApplicationEmails(opts: {
