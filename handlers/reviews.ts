@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { firestoreDb } from "../lib/firebase-admin.js";
 import { requireAdmin, requireAuth } from "../lib/requireAuth.js";
+import { sendAdminContactEmail, sendAdminNotificationEmail } from "../lib/mailer.js";
 
 const router = Router();
 function createdAtMillis(value: unknown): number {
@@ -53,6 +54,8 @@ router.get("/mine", requireAuth, async (req: Request, res: Response) => {
         comment: String(data.comment ?? ""),
         status: String(data.status ?? "pending"),
         updatedAt: data.updatedAt ?? null,
+        adminNote: String(data.adminNote ?? ""),
+        moderatedAt: data.moderatedAt ?? null,
       } : null,
     });
   } catch (error) {
@@ -92,9 +95,23 @@ router.post("/", requireAuth, async (req: Request, res: Response) => {
       verifiedOrderCount: completedOrders,
       status: "pending",
       moderatedAt: null,
+      moderatedBy: null,
+      adminNote: null,
       updatedAt: now,
       ...(old.exists ? {} : { createdAt: now }),
     }, { merge: true });
+    await sendAdminNotificationEmail({
+      subject: "Nouvel avis client à modérer sur Texerra",
+      message: [
+        "Un avis client vient d’être envoyé et attend une modération.",
+        "Client : " + String(user.name ?? "Client"),
+        "E-mail : " + String(user.email ?? "non renseigné"),
+        "Note : " + rating + "/5",
+        "Commandes réussies vérifiées : " + completedOrders,
+        "Avis : " + comment,
+      ].join("\\n"),
+      dashboardUrl: "https://www.texerra.site/admin/reviews",
+    }).catch((error) => console.error("[reviews:admin-email]", error));
     res.status(old.exists ? 200 : 201).json({ ok: true, status: "pending", message: "Votre avis a été transmis à l’équipe pour vérification avant publication." });
   } catch (error) {
     console.error("[reviews:submit]", error);
@@ -118,22 +135,58 @@ router.patch("/admin/:id", requireAdmin, async (req: Request, res: Response) => 
   try {
     const id = String(req.params.id ?? "").trim();
     const status = String(req.body?.status ?? "");
+    const note = String(req.body?.note ?? "").trim().slice(0, 1200);
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(id) || !["approved", "rejected"].includes(status)) {
       res.status(400).json({ error: "Action de modération invalide." }); return;
+    }
+    if (status === "rejected" && note.length < 8) {
+      res.status(400).json({ error: "Une note explicative d’au moins 8 caractères est obligatoire pour refuser un avis." }); return;
     }
     const ref = firestoreDb.collection("customer_reviews").doc(id);
     const snap = await ref.get();
     if (!snap.exists) { res.status(404).json({ error: "Avis introuvable." }); return; }
+    const review = snap.data() || {};
+    const now = new Date().toISOString();
     await ref.set({
       status,
-      moderatedAt: new Date().toISOString(),
+      adminNote: note || null,
+      moderatedAt: now,
       moderatedBy: String((req as any).userId ?? ""),
+      updatedAt: now,
     }, { merge: true });
-    res.json({ ok: true, status });
+
+    const userRef = firestoreDb.collection("users").doc(id);
+    const userSnap = await userRef.get();
+    const user = userSnap.data() || {};
+    const approved = status === "approved";
+    const subject = approved ? "Votre avis Texerra a été publié" : "Une réponse concernant votre avis Texerra";
+    const message = approved
+      ? "Votre avis a été approuvé et est maintenant publié sur Texerra SMS." + (note ? "\\n\\nNote de l’équipe :\\n" + note : "")
+      : "Votre avis n’a pas été publié après modération.\\n\\nMotif communiqué par notre équipe :\\n" + note + "\\n\\nVous pouvez modifier votre avis depuis votre profil puis le soumettre à nouveau.";
+    const notificationRef = userRef.collection("notifications").doc("review-moderation-" + now.replace(/[^0-9]/g, ""));
+    await notificationRef.set({
+      id: notificationRef.id,
+      type: "review_moderation",
+      title: subject,
+      message: approved ? "Votre avis a été approuvé." : "Votre avis a été refusé. Consultez le motif dans votre profil.",
+      url: "/dashboard",
+      read: false,
+      createdAt: now,
+    }).catch((error) => console.warn("[reviews:moderation:notification]", error));
+    if (user.email) {
+      await sendAdminContactEmail({
+        to: String(user.email),
+        name: String(user.name || review.displayName || "Client"),
+        subject,
+        message,
+        dashboardUrl: "https://www.texerra.site/dashboard",
+      }).catch((error) => console.error("[reviews:moderation:email]", error));
+    }
+    res.json({ ok: true, status, note: note || null });
   } catch (error) {
     console.error("[reviews:admin:moderate]", error);
     res.status(500).json({ error: "Impossible de modérer cet avis." });
   }
 });
 
-export default router;
+export default router;export default router;
