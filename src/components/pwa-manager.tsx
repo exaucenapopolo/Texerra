@@ -75,59 +75,7 @@ export default function PwaManager() {
         .then((registration) => registration?.update())
         .catch(() => undefined);
     };
-
-    let hubspotContainer: HTMLElement | null = null;
-    let hubspotStyleObserver: MutationObserver | null = null;
-
-    const applyHubspotPosition = () => {
-      const container = document.getElementById("hubspot-messages-iframe-container");
-      if (!container) return;
-
-      if (container !== hubspotContainer) {
-        hubspotStyleObserver?.disconnect();
-        hubspotContainer = container;
-        hubspotStyleObserver = new MutationObserver(applyHubspotPosition);
-        hubspotStyleObserver.observe(container, {
-          attributes: true,
-          attributeFilter: ["style"],
-        });
-      }
-
-      const mobile = window.matchMedia("(max-width: 1023px)").matches;
-      const desiredBottom = mobile
-        ? "calc(5.1rem + env(safe-area-inset-bottom))"
-        : "6rem";
-      const desiredRight = mobile ? "14px" : "24px";
-      const bottomPriority = "important";
-      const rightPriority = "important";
-
-      if (
-        container.style.getPropertyValue("bottom") !== desiredBottom ||
-        container.style.getPropertyPriority("bottom") !== bottomPriority
-      ) {
-        if (desiredBottom) container.style.setProperty("bottom", desiredBottom, bottomPriority);
-        else container.style.removeProperty("bottom");
-      }
-
-      if (
-        container.style.getPropertyValue("right") !== desiredRight ||
-        container.style.getPropertyPriority("right") !== rightPriority
-      ) {
-        if (desiredRight) container.style.setProperty("right", desiredRight, rightPriority);
-        else container.style.removeProperty("right");
-      }
-
-      container.classList.add("texerra-hubspot-offset");
-    };
-
-    const hubspotDomObserver = new MutationObserver(applyHubspotPosition);
-    if (document.body) {
-      hubspotDomObserver.observe(document.body, { childList: true, subtree: true });
-    }
-    applyHubspotPosition();
-    window.addEventListener("resize", applyHubspotPosition);
-
-    window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt as EventListener);
+window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt as EventListener);
     window.addEventListener("appinstalled", onAppInstalled);
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
@@ -162,10 +110,7 @@ export default function PwaManager() {
     return () => {
       window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt as EventListener);
       window.removeEventListener("appinstalled", onAppInstalled);
-      window.removeEventListener("resize", applyHubspotPosition);
-      hubspotDomObserver.disconnect();
-      hubspotStyleObserver?.disconnect();
-      if ("serviceWorker" in navigator) {
+if ("serviceWorker" in navigator) {
         navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
       }
       document.removeEventListener("visibilitychange", checkForServiceWorkerUpdate);

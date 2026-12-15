@@ -321,7 +321,7 @@ a:focus-visible,
 .app-pwa-prompt {
   position: fixed;
   z-index: 100;
-  /* Leave the lower-right lane free for the HubSpot conversation widget. */
+  /* Garder libre la voie de droite pour le bouton Messager Texerra. */
   left: 1rem;
   right: auto;
   bottom: calc(6.1rem + env(safe-area-inset-bottom));
@@ -617,6 +617,33 @@ a:focus-visible,
   transform: translateY(1px) scale(0.98);
 }
 
+.app-messenger-fab {
+  position: fixed;
+  z-index: 90;
+  right: 1rem;
+  bottom: calc(6rem + env(safe-area-inset-bottom));
+  display: flex;
+  width: 3.5rem;
+  height: 3.5rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgb(255 255 255 / 35%);
+  border-radius: 999px;
+  background: #b95634;
+  color: #fff;
+  box-shadow: 0 8px 24px rgb(107 53 31 / 22%);
+  transition: transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+
+.app-messenger-fab:hover {
+  background: #a84c2e;
+  box-shadow: 0 10px 26px rgb(107 53 31 / 28%);
+}
+
+.app-messenger-fab:active {
+  transform: scale(0.96);
+}
+
 .app-page-transition {
   animation: texerra-page-in 180ms ease-out both;
 }
@@ -629,6 +656,11 @@ a:focus-visible,
   .app-support-fab {
     right: 1.5rem;
     bottom: 1.5rem;
+  }
+
+  .app-messenger-fab {
+    right: 1.5rem;
+    bottom: 5.5rem;
   }
 
   .app-bottom-nav {
@@ -687,12 +719,6 @@ a:focus-visible,
 @media (max-width: 1023px) {
   .app-support-fab {
     bottom: calc(10rem + env(safe-area-inset-bottom));
-  }
-
-  /* HubSpot is repositioned by PwaManager as soon as its iframe container exists. */
-  #hubspot-messages-iframe-container.texerra-hubspot-offset {
-    bottom: calc(5.1rem + env(safe-area-inset-bottom)) !important;
-    right: 14px !important;
   }
 }
 
