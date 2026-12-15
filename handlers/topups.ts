@@ -12,7 +12,7 @@ import {
 } from "../lib/nelsiuspay.js";
 import * as requireAuthModule from "../lib/requireAuth.js";
 import { requireAdmin } from "../lib/requireAuth.js";
-import { sendTopupEmail } from "../lib/mailer.js";
+import { sendTopupEmail, sendAdminContactEmail } from "../lib/mailer.js";
 import { recordUserCommunication } from "../lib/user-communication-history.js";
 import { sendUserPush } from "../lib/push-notifications.js";
 import { getCurrency } from "../src/lib/currencies.js";
@@ -1879,6 +1879,51 @@ router.get("/:id/status", requireAuth, async (req, res) => {
  * ou crédit manuel sur la transaction originale (idempotent).        */
 /* ────────────────────────────────────────────────────────────────── */
 
+router.patch("/admin/:id/status", requireAdmin, async (req, res) => {
+  const topupId = String(req.params.id || "").trim();
+  const status = String(req.body?.status || "").trim().toLowerCase();
+  const reason = String(req.body?.reason || "").trim().slice(0, 1000);
+  const allowedStatuses = new Set(["pending", "failed", "expired", "cancelled", "canceled", "rejected", "declined"]);
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(topupId)) { res.status(400).json({ error: "Identifiant de recharge invalide." }); return; }
+  if (!allowedStatuses.has(status)) { res.status(400).json({ error: "Ce statut ne peut pas être appliqué manuellement." }); return; }
+  if (reason.length < 5) { res.status(400).json({ error: "Ajoutez un motif d’au moins 5 caractères pour tracer ce changement." }); return; }
+  try {
+    const topupRef = firestoreDb.collection("topups").doc(topupId);
+    const historyRef = firestoreDb.collection("admin_topup_adjustments").doc();
+    const admin = (req as any).firebaseUser || {};
+    const now = new Date().toISOString();
+    let previousStatus = "";
+    await firestoreDb.runTransaction(async (transaction) => {
+      const topupSnap = await transaction.get(topupRef);
+      if (!topupSnap.exists) throw new Error("Recharge introuvable.");
+      const current = topupSnap.data() || {};
+      if (current.status === "completed" || current.creditedAt || current.manualCreditAt) {
+        throw new Error("Cette recharge est déjà réussie ou créditée ; son statut est verrouillé.");
+      }
+      previousStatus = String(current.status || "unknown");
+      transaction.update(topupRef, {
+        status,
+        adminStatusChangedAt: now,
+        adminStatusChangedBy: String(admin.uid || ""),
+        adminStatusChangedByEmail: String(admin.email || ""),
+        adminStatusChangeReason: reason,
+        updatedAt: now,
+      });
+      transaction.set(historyRef, {
+        id: historyRef.id, topupId, userId: String(current.userId || ""),
+        action: "status_change", previousStatus, newStatus: status, reason,
+        adminUid: String(admin.uid || ""), adminEmail: String(admin.email || ""), createdAt: now,
+      });
+    });
+    res.json({ ok: true, id: topupId, previousStatus, status });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Impossible de modifier le statut.";
+    const statusCode = /introuvable|réussie|créditée|verrouillé/i.test(message) ? 409 : 500;
+    console.error("[topups/admin:status]", topupId, error);
+    res.status(statusCode).json({ error: message });
+  }
+});
+
 router.post("/admin/:id/verify", requireAdmin, async (req, res) => {
   const topupId = String(req.params.id || "").trim();
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(topupId)) { res.status(400).json({ error: "Identifiant de recharge invalide." }); return; }
@@ -1961,6 +2006,7 @@ router.post("/admin/:id/verify", requireAdmin, async (req, res) => {
 router.post("/admin/:id/credit", requireAdmin, async (req, res) => {
   const topupId = String(req.params.id || "").trim();
   const reason = String(req.body?.reason || "").trim().slice(0, 1000);
+  const customerNote = String(req.body?.note || "").trim().slice(0, 1200);
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(topupId)) { res.status(400).json({ error: "Identifiant de recharge invalide." }); return; }
   if (reason.length < 5) { res.status(400).json({ error: "Ajoutez un motif comptable d’au moins 5 caractères." }); return; }
   try {
@@ -2005,17 +2051,29 @@ router.post("/admin/:id/credit", requireAdmin, async (req, res) => {
         adminUid, adminEmail, createdAt: now,
       });
       if (claimSnap.exists) {
-        transaction.set(claimRef, { status: "resolved", resolution: "manual_credit", resolvedAt: now,
+        transaction.set(claimRef, { status: "resolved", resolution: "manual_credit", decision: "approved",
+          adminDecisionNote: customerNote || null, decisionAt: now, resolvedAt: now,
           lastMessage: "Recharge créditée manuellement par l’administration.", lastMessageAt: now, updatedAt: now }, { merge: true });
         transaction.set(messageRef, { id: messageRef.id, authorId: adminUid, authorRole: "support",
-          authorName: "Équipe Texerra", message: "Après vérification, nous avons crédité manuellement " + creditedAmount.toFixed(2) + " € sur votre portefeuille. Votre recharge est maintenant marquée comme créditée.",
+          authorName: "Équipe Texerra", message: "Après vérification, nous avons crédité manuellement " + creditedAmount.toFixed(2) + " € sur votre portefeuille. Votre recharge est maintenant marquée comme créditée." + (customerNote ? "\\n\\nNote de l’équipe :\\n" + customerNote : ""),
           createdAt: now, resolution: "manual_credit" });
       }
     });
     const [freshTopup, userDoc] = await Promise.all([topupRef.get(), firestoreDb.collection("users").doc(creditedUserId).get()]);
     const data = { id: freshTopup.id, ...freshTopup.data() };
     await notifyTopupStatus(data, "completed").catch((error) => console.error("[topups/admin:credit] notification error:", error));
-    if (userDoc.exists && userDoc.data()?.email) await sendTopupEmailWithHistory(data, userDoc.data(), "credited").catch((error) => console.error("[topups/admin:credit] email error:", error));
+    if (userDoc.exists && userDoc.data()?.email) {
+      await sendTopupEmailWithHistory(data, userDoc.data(), "credited").catch((error) => console.error("[topups/admin:credit] email error:", error));
+      if (customerNote) {
+        await sendAdminContactEmail({
+          to: String(userDoc.data()?.email),
+          name: String(userDoc.data()?.name || "Client"),
+          subject: "Votre réclamation de dépôt a été acceptée",
+          message: "Après vérification, votre dépôt a été crédité manuellement à hauteur de " + creditedAmount.toFixed(2) + " €.\\n\\nNote de l’équipe :\\n" + customerNote,
+          dashboardUrl: "https://www.texerra.site/wallet",
+        }).catch((error) => console.error("[topups/admin:credit] customer note email error:", error));
+      }
+    }
     res.json({ ok: true, status: "completed", amountEur: creditedAmount, topup: formatTopup(data) });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Le crédit manuel a échoué.";
