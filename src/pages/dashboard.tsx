@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef, type ChangeEvent } from "react";
 import { useAppShellBackAction } from "../components/layout";
 import { useMeta } from "../lib/use-meta";
 import { auth } from "../lib/firebase";
@@ -1541,7 +1541,7 @@ function ProfileTab({ me }: { me: UserProfile }) {
     });
   };
 
-  const handleAvatarChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
