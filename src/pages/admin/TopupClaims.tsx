@@ -17,6 +17,8 @@ type Claim = {
   lastMessageAt?: string;
   lastProviderCheckAt?: string;
   lastProviderStatus?: string;
+  decision?: string | null;
+  adminDecisionNote?: string | null;
 };
 type ClaimMessage = {
   id: string;
@@ -51,6 +53,7 @@ export default function AdminTopupClaimsPage() {
   const [selectedId, setSelectedId] = useState("");
   const [reply, setReply] = useState("");
   const [reason, setReason] = useState("");
+  const [decisionNote, setDecisionNote] = useState("");
   const [error, setError] = useState("");
   const [providerFeedback, setProviderFeedback] = useState("");
   const token = async () => user?.getIdToken();
@@ -149,7 +152,7 @@ export default function AdminTopupClaimsPage() {
       const response = await fetch("/api/topups/admin/" + encodeURIComponent(activeId) + "/credit", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(t ? { Authorization: "Bearer " + t } : {}) },
-        body: JSON.stringify({ reason }),
+        body: JSON.stringify({ reason, note: decisionNote }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Crédit manuel impossible.");
@@ -157,12 +160,35 @@ export default function AdminTopupClaimsPage() {
     },
     onSuccess: async (data) => {
       setReason("");
+      setDecisionNote("");
       setError("");
       setProviderFeedback("Crédit manuel effectué : " + Number(data.amountEur || 0).toFixed(4) + " € sur la recharge originale.");
       await refresh();
       await qc.invalidateQueries({ queryKey: ["/api/support/admin/topup-claims", activeId] });
     },
     onError: (reason) => setError(reason instanceof Error ? reason.message : "Crédit manuel impossible."),
+  });
+
+  const rejectMutation = useMutation({
+    mutationFn: async () => {
+      const t = await token();
+      const response = await fetch("/api/support/admin/topup-claims/" + encodeURIComponent(activeId) + "/decision", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(t ? { Authorization: "Bearer " + t } : {}) },
+        body: JSON.stringify({ decision: "rejected", note: decisionNote }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Refus impossible.");
+      return data;
+    },
+    onSuccess: async () => {
+      setDecisionNote("");
+      setError("");
+      setProviderFeedback("Réclamation refusée. Le motif a été envoyé au client par e-mail et ajouté à son dossier.");
+      await refresh();
+      await qc.invalidateQueries({ queryKey: ["/api/support/admin/topup-claims", activeId] });
+    },
+    onError: (reason) => setError(reason instanceof Error ? reason.message : "Refus impossible."),
   });
 
   const statusMutation = useMutation({
@@ -232,6 +258,7 @@ export default function AdminTopupClaimsPage() {
                   setError("");
                   setProviderFeedback("");
                   setReason("");
+                  setDecisionNote("");
                 }}
                 className={"w-full rounded-xl border p-3 text-left " + (activeId === claim.id ? "border-[#b95634] bg-[#fff7f1]" : "border-gray-100 hover:bg-gray-50")}
               >
@@ -285,7 +312,8 @@ export default function AdminTopupClaimsPage() {
                     Le crédit manuel mettra à jour cette recharge existante et non une nouvelle recharge, afin que les statistiques restent cohérentes.
                   </p>
                   {topup.creditSource === "manual_admin" && <p className="mt-2 text-xs font-semibold text-emerald-700">Déjà créditée manuellement · {topup.manualCreditReason || "Motif enregistré."}</p>}
-                  <textarea value={reason} onChange={(event) => setReason(event.target.value)} rows={2} maxLength={1000} placeholder="Motif obligatoire : paiement débité, fournisseur non confirmé, preuve vérifiée…" className="mt-3 w-full rounded-xl border bg-white p-3 text-xs outline-none focus:border-[#b95634]" />
+                  <textarea value={reason} onChange={(event) => setReason(event.target.value)} rows={2} maxLength={1000} placeholder="Motif comptable obligatoire : paiement débité, preuve vérifiée…" className="mt-3 w-full rounded-xl border bg-white p-3 text-xs outline-none focus:border-[#b95634]" />
+                  <textarea value={decisionNote} onChange={(event) => setDecisionNote(event.target.value)} rows={2} maxLength={1200} placeholder="Note à transmettre au client (facultative si vous créditez le dépôt, obligatoire en cas de refus)…" className="mt-2 w-full rounded-xl border bg-white p-3 text-xs outline-none focus:border-[#b95634]" />
                   <button
                     onClick={() => {
                       if (window.confirm("Confirmer le crédit manuel de " + Number(topup.requestedAmountEur || selected.amountEur || 0).toFixed(4) + " € sur le portefeuille de ce client ? Cette action est enregistrée et ne peut pas être répétée.")) creditMutation.mutate();
@@ -295,6 +323,16 @@ export default function AdminTopupClaimsPage() {
                   >
                     {creditMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
                     Créditer le montant demandé
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (window.confirm("Refuser cette réclamation ? Le motif sera envoyé au client par e-mail et conservé dans son dossier.")) rejectMutation.mutate();
+                    }}
+                    disabled={rejectMutation.isPending || creditMutation.isPending || topup.status === "completed" || !!topup.creditedAt || decisionNote.trim().length < 8}
+                    className="mt-2 ml-2 inline-flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-bold text-red-700 disabled:opacity-40"
+                  >
+                    {rejectMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                    Refuser avec motif obligatoire
                   </button>
                 </section>
 
