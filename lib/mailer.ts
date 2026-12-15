@@ -369,7 +369,7 @@ export async function sendAdminNotificationEmail(opts: {
   const recipient = "exaucenapopolo2@gmail.com";
   if (!process.env.RESEND_API_KEY) throw new Error("RESEND_API_KEY n'est pas configurée sur le serveur.");
   const safeSubject = escapeHtml(opts.subject);
-  const safeMessage = escapeHtml(opts.message || "").replace(/\\n/g, "<br/>");
+  const safeMessage = escapeHtml(opts.message || "").replace(/\n/g, "<br/>");
   const body = `${h1("Nouvelle activité à traiter")}` +
     `<p style="margin:0 0 15px;font-size:14px;line-height:1.8;color:#3f4852;white-space:pre-wrap;">${safeMessage}</p>`;
   const dashboardUrl = opts.dashboardUrl || "https://www.texerra.site/admin";
