@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useAppShellBackAction } from "../components/layout";
 import { useMeta } from "../lib/use-meta";
 import { auth } from "../lib/firebase";
@@ -1484,6 +1484,10 @@ type EditableField = "name" | "phone" | null;
 
 function ProfileTab({ me }: { me: UserProfile }) {
   const queryClient = useQueryClient();
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const [avatarSaving, setAvatarSaving] = useState(false);
+  const [avatarError, setAvatarError] = useState("");
+  const [avatarNotice, setAvatarNotice] = useState("");
   const [editing, setEditing] = useState<EditableField>(null);
   const [name, setName] = useState(me.name ?? "");
   const [phone, setPhone] = useState(me.phone ?? "");
@@ -1535,6 +1539,53 @@ function ProfileTab({ me }: { me: UserProfile }) {
       onSuccess: () => { setEditing(null); },
       onError: () => setError("Erreur lors de la mise à jour"),
     });
+  };
+
+  const handleAvatarChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setAvatarError("");
+    setAvatarNotice("");
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setAvatarError("Choisissez une image JPG, PNG ou WEBP.");
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setAvatarError("La photo ne doit pas dépasser 8 Mo.");
+      return;
+    }
+    try {
+      setAvatarSaving(true);
+      const token = await auth.currentUser?.getIdToken().catch(() => null);
+      if (!token) throw new Error("Votre session a expiré. Reconnectez-vous puis réessayez.");
+      const form = new FormData();
+      form.append("file", file);
+      form.append("upload_preset", "afrikdigitalo_upload");
+      const uploadResponse = await fetch("https://api.cloudinary.com/v1_1/do83voiqy/image/upload", {
+        method: "POST",
+        body: form,
+      });
+      const uploadData = await uploadResponse.json().catch(() => ({}));
+      const avatarUrl = String(uploadData?.secure_url || "");
+      if (!uploadResponse.ok || !avatarUrl.startsWith("https://res.cloudinary.com/do83voiqy/image/upload/")) {
+        throw new Error(uploadData?.error?.message || "L’envoi de votre photo a échoué. Réessayez.");
+      }
+      const response = await fetch("/api/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ avatarUrl }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || "Impossible d’enregistrer votre photo de profil.");
+      queryClient.setQueryData(["/api/me"], payload);
+      await queryClient.invalidateQueries({ queryKey: ["/api/me"] });
+      setAvatarNotice("Votre photo de profil a été mise à jour.");
+    } catch (reason) {
+      setAvatarError(reason instanceof Error ? reason.message : "Impossible de modifier votre photo.");
+    } finally {
+      setAvatarSaving(false);
+    }
   };
 
   const handleCurrencyChange = (newCurrency: string) => {
@@ -1601,17 +1652,20 @@ function ProfileTab({ me }: { me: UserProfile }) {
         style={{ background: BRAND.surface, border: `1px solid ${BRAND.border}` }}
       >
         <div className="flex flex-col sm:flex-row sm:items-center gap-5">
-          {me.avatarUrl ? (
-            <img src={me.avatarUrl} alt={me.name ?? ""} className="w-20 h-20 rounded-2xl object-cover border-2 border-white shadow-md" />
-          ) : (
-            <div
-              className="w-20 h-20 rounded-2xl flex items-center justify-center text-2xl font-extrabold shrink-0"
-              style={{ background: BRAND.primarySoft, color: BRAND.primary }}
-            >
-              {initials}
-            </div>
-          )}
-          <div className="min-w-0">
+          <div className="relative shrink-0">
+            {me.avatarUrl ? (
+              <img src={me.avatarUrl} alt={me.name ?? "Photo de profil"} className="w-20 h-20 rounded-2xl object-cover border-2 border-white shadow-md" />
+            ) : (
+              <div
+                className="w-20 h-20 rounded-2xl flex items-center justify-center text-2xl font-extrabold"
+                style={{ background: BRAND.primarySoft, color: BRAND.primary }}
+              >
+                {initials}
+              </div>
+            )}
+            <input ref={avatarInputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={handleAvatarChange} className="hidden" />
+          </div>
+          <div className="min-w-0 flex-1">
             <div className="font-extrabold text-xl text-gray-900 mb-1 truncate">{me.name ?? "Mon Profil"}</div>
             <div
               className="inline-flex items-center px-3 py-1 rounded-full text-sm text-gray-600 font-medium max-w-full"
@@ -1619,6 +1673,15 @@ function ProfileTab({ me }: { me: UserProfile }) {
             >
               <span className="truncate">{me.email}</span>
             </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => avatarInputRef.current?.click()} disabled={avatarSaving} className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-bold text-white disabled:opacity-50" style={{ background: BRAND.primary }}>
+                {avatarSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-3.5 w-3.5" />}
+                {avatarSaving ? "Envoi de la photo…" : me.avatarUrl ? "Changer la photo" : "Choisir une photo"}
+              </button>
+              <span className="text-[10px] text-gray-500">JPG, PNG ou WEBP · 8 Mo maximum</span>
+            </div>
+            {avatarError && <p className="mt-2 text-xs font-medium text-red-600">{avatarError}</p>}
+            {avatarNotice && <p className="mt-2 text-xs font-medium text-emerald-700">{avatarNotice}</p>}
           </div>
         </div>
 
