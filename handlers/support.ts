@@ -131,7 +131,7 @@ router.post("/orders/:orderId", requireAuth, async (req: Request, res: Response)
     }, { merge: true });
     await batch.commit();
 
-    const proofLines = attachments.map((file) => file.url).join("\\n");
+    const proofLines = attachments.map((file) => file.url).join("\n");
     await sendAdminNotificationEmail({
       subject: "Nouvelle assistance client — commande " + orderId,
       message: [
@@ -142,8 +142,8 @@ router.post("/orders/:orderId", requireAuth, async (req: Request, res: Response)
         "Service : " + String(order.data.serviceName ?? order.data.serviceCode ?? "Service"),
         "Téléphone : " + String(order.data.phoneNumber ?? ""),
         "Message : " + (message || "Le client a joint une capture d’écran."),
-        attachments.length ? "Captures Cloudinary :\\n" + proofLines : "",
-      ].filter(Boolean).join("\\n"),
+        attachments.length ? "Captures Cloudinary :\n" + proofLines : "",
+      ].filter(Boolean).join("\n"),
       dashboardUrl: "https://www.texerra.site/admin/support",
     }).catch((error) => console.error("[support/order:admin-email]", error));
 
@@ -366,8 +366,8 @@ router.post("/topups/:topupId", requireAuth, async (req: Request, res: Response)
         "Statut actuel : " + String(topup.status || "pending"),
         "Référence : " + String(topup.reference || topup.externalId || "non renseignée"),
         "Explication : " + message,
-        "Captures Cloudinary :\\n" + screenshots.map((file) => file.url).join("\\n"),
-      ].join("\\n"),
+        "Captures Cloudinary :\n" + screenshots.map((file) => file.url).join("\n"),
+      ].join("\n"),
       dashboardUrl: "https://www.texerra.site/admin/topup-claims",
     }).catch((error) => console.error("[support/topup:admin-email]", error));
 
@@ -474,7 +474,7 @@ router.post("/admin/topup-claims/:id/decision", requireAdmin, async (req: Reques
       transaction.set(messageRef, {
         id: messageRef.id, authorId: String(admin.uid || ""), authorRole: "support",
         authorName: "Équipe Texerra",
-        message: "Après vérification, votre réclamation de dépôt a été refusée.\\n\\nMotif : " + note,
+        message: "Après vérification, votre réclamation de dépôt a été refusée.\n\nMotif : " + note,
         createdAt: now, decision: "rejected",
       });
     });
@@ -495,7 +495,7 @@ router.post("/admin/topup-claims/:id/decision", requireAdmin, async (req: Reques
       await sendAdminContactEmail({
         to: String(userData.email), name: String(userData.name || claimData.customerName || "Client"),
         subject: "Réponse à votre réclamation de dépôt — Texerra SMS",
-        message: "Après vérification, votre réclamation concernant le dépôt " + id + " n’a pas pu être acceptée.\\n\\nMotif communiqué par notre équipe :\\n" + note + "\\n\\nVous pouvez consulter votre dossier depuis votre espace Texerra.",
+        message: "Après vérification, votre réclamation concernant le dépôt " + id + " n’a pas pu être acceptée.\n\nMotif communiqué par notre équipe :\n" + note + "\n\nVous pouvez consulter votre dossier depuis votre espace Texerra.",
         dashboardUrl: "https://www.texerra.site/wallet",
       }).catch((error) => console.error("[support/topup-claim:decision-email]", error));
     }
