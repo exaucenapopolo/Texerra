@@ -1151,7 +1151,7 @@ export default function AdminPage() {
           `Réussis : <b>${completed.length}</b>`,
           `Montant encaissé : <b>${totalAmount.toFixed(2)} €</b> (≈ <b>${toCfa(totalAmount)}</b>)`,
         ],
-        ["Date", "Utilisateur", "Email", "Montant (€)", "Montant (FCFA)", "Pays", "Statut", "Référence"],
+        ["Date", "Utilisateur", "Email", "Montant (€)", "Montant (FCFA)", "Pays", "Statut", "Origine du crédit", "Motif crédit manuel", "Référence"],
         topups.map((t) => [
           new Date(t.createdAt).toLocaleString("fr-FR"),
           t.userName || t.user?.name || "—",
@@ -1160,6 +1160,8 @@ export default function AdminPage() {
           toCfa(t.amountEur ?? 0),
           t.countryIso ?? "—",
           t.status,
+          t.creditSource === "manual_admin" ? "Crédit manuel admin" : "Confirmation fournisseur",
+          t.manualCreditReason ?? "—",
           t.externalId ?? "—",
         ])
       );
@@ -1282,6 +1284,7 @@ export default function AdminPage() {
             <div className="mt-2 flex flex-wrap gap-2">
               <a href="/admin/notifications" className="inline-flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-1.5 text-sm font-semibold text-primary hover:bg-primary/10"><Bell className="h-4 w-4" /> Notifications</a>
               <a href="/admin/support" className="inline-flex items-center gap-2 rounded-lg border border-[#c6d9e0] bg-[#edf4f6] px-3 py-1.5 text-sm font-semibold text-[#315b6b] hover:bg-[#e4eef2]">Assistance clients</a>
+              <a href="/admin/topup-claims" className="inline-flex items-center gap-2 rounded-lg border border-[#e7cabb] bg-[#fff7f1] px-3 py-1.5 text-sm font-semibold text-[#9a4c2d] hover:bg-[#fceee5]">Réclamations de dépôts</a>
               <a href="/admin/reviews" className="inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-sm font-semibold text-amber-800 hover:bg-amber-100">Avis à modérer</a>
             </div>
             <p className="text-sm text-muted-foreground mt-1">
@@ -1871,7 +1874,14 @@ export default function AdminPage() {
                             )}
                           </td>
                           <td className="p-2">
-                            <StatusBadge status={t.status} />
+                            <div className="flex flex-col items-start gap-1">
+                              <StatusBadge status={t.status} />
+                              {t.status === "completed" && t.creditSource === "manual_admin" && (
+                                <span title={t.manualCreditReason || "Crédit régularisé par l’administration"} className="rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-bold text-amber-800">
+                                  Crédit manuel
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="p-2 font-mono text-xs text-muted-foreground">
                             {t.externalId ?? "—"}

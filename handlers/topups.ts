@@ -11,6 +11,7 @@ import {
   getNelsiusPublicPaymentCountries,
 } from "../lib/nelsiuspay.js";
 import * as requireAuthModule from "../lib/requireAuth.js";
+import { requireAdmin } from "../lib/requireAuth.js";
 import { sendTopupEmail } from "../lib/mailer.js";
 import { recordUserCommunication } from "../lib/user-communication-history.js";
 import { sendUserPush } from "../lib/push-notifications.js";
@@ -702,7 +703,7 @@ async function notifyTopupStatus(topup: any, status: "completed" | "failed"): Pr
   if (!created) return;
 
   await recordUserCommunication(userId, {
-    channel: "in_app", status: "sent", source: "automatic",
+    channel: "in_app", status: "sent", source: topup.creditSource === "manual_admin" ? "manual" : "automatic",
     eventKey: "topup-in-app-" + topupId + "-" + status,
     templateId: "topup_" + status, subject: title, message,
     recipient: String(topup.email ?? ""), recipientName: String(topup.name ?? ""),
@@ -714,7 +715,7 @@ async function notifyTopupStatus(topup: any, status: "completed" | "failed"): Pr
       tag:"topup-"+topupId+"-"+status,notificationId:notificationRef.id});
     if(result.successCount>0)await notificationRef.set({pushSentAt:new Date().toISOString()},{merge:true});
     if(result.successCount>0||result.failureCount>0){
-      await recordUserCommunication(userId,{channel:"push",status:result.successCount>0?"sent":"failed",source:"automatic",
+      await recordUserCommunication(userId,{channel:"push",status:result.successCount>0?"sent":"failed",source:topup.creditSource === "manual_admin" ? "manual" : "automatic",
         eventKey:"topup-push-"+topupId+"-"+status,templateId:"topup_"+status,subject:title,message,
         notificationId:notificationRef.id,topupId,pushSuccessCount:result.successCount,pushFailureCount:result.failureCount,
         ...(result.receiptKey?{pushReceiptKey:result.receiptKey}:{})})
@@ -1118,18 +1119,28 @@ async function atomicCredit(
       if (!topupDoc.exists) return false;
       const topupData = topupDoc.data();
 
-      if (topupData?.status !== "pending") return false;
+      if (!topupData || String(topupData.userId ?? "") !== userId) return false;
+      if (topupData.status === "completed" || topupData.creditedAt) return false;
+      if (!["pending", "failed", "otp_required"].includes(String(topupData.status))) return false;
+      if (!Number.isFinite(eurVal) || eurVal <= 0) return false;
 
       let currentBalance = 0;
       if (userDoc.exists) {
-        currentBalance = parseFloat(userDoc.data()?.balance ?? "0");
+        currentBalance = Number.parseFloat(String(userDoc.data()?.balance ?? "0"));
+        if (!Number.isFinite(currentBalance)) currentBalance = 0;
       }
       const newBalance = (currentBalance + eurVal).toFixed(4);
+      const now = new Date().toISOString();
 
       transaction.update(topupRef, {
         status: "completed",
-        completedAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        amountEur: Number(eurVal).toFixed(4),
+        amountEurNum: Number(Number(eurVal).toFixed(4)),
+        creditedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        creditSource: "provider_verified",
+        newBalanceAfterCredit: Number(newBalance),
       });
 
       if (userDoc.exists) {
@@ -1860,6 +1871,158 @@ router.get("/:id/status", requireAuth, async (req, res) => {
   }
 
   res.json(formatTopup(topup));
+});
+
+
+/* ────────────────────────────────────────────────────────────────── */
+/* Actions administrateur sur une recharge : vérification fournisseur
+ * ou crédit manuel sur la transaction originale (idempotent).        */
+/* ────────────────────────────────────────────────────────────────── */
+
+router.post("/admin/:id/verify", requireAdmin, async (req, res) => {
+  const topupId = String(req.params.id || "").trim();
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(topupId)) { res.status(400).json({ error: "Identifiant de recharge invalide." }); return; }
+  try {
+    const topupRef = firestoreDb.collection("topups").doc(topupId);
+    const snap = await topupRef.get();
+    if (!snap.exists) { res.status(404).json({ error: "Recharge introuvable." }); return; }
+    const topup = { id: snap.id, ...snap.data() } as any;
+    let providerStatus = String(topup.status || "pending");
+    let providerMessage = "";
+    let credited = false;
+
+    if (topup.status === "completed" || topup.creditedAt) {
+      res.json({ ok: true, status: "completed", providerStatus: "completed", alreadyCredited: true, topup: formatTopup(topup) });
+      return;
+    }
+
+    if (topup.provider === "ashtechpay") {
+      const remoteId = String(topup.ashtechTransactionId || "").trim();
+      if (!remoteId) { res.status(422).json({ error: "Le fournisseur n’a pas fourni d’identifiant de transaction vérifiable. Vérifiez la référence et le parcours OTP." }); return; }
+      const response = await callAshtechPay("/v1/transaction/" + encodeURIComponent(remoteId) + "?user_id=" + encodeURIComponent(ASHTECH_MERCHANT_USER_ID), "GET");
+      if (!response.ok) throw new Error(response.data?.message || response.data?.error || "La vérification auprès du fournisseur a échoué.");
+      const providerData = unwrapAshtechData(response.data);
+      providerStatus = normalizeAshtechStatus(providerData.status);
+      const finalStatus = await applyAshtechProviderStatus(topup, providerData);
+      credited = finalStatus === "completed";
+      providerMessage = sanitizeAshtechPublicMessage(providerData.message || providerData.reason || "", "Statut reçu du fournisseur.");
+    } else if (topup.provider === "nelsiuspay") {
+      if (!topup.reference) throw new Error("La référence NelsiusPay de cette recharge est absente.");
+      const details = await getPaymentStatus(String(topup.reference));
+      providerStatus = String(details?.status || "pending").trim().toLowerCase();
+      if (["completed", "success", "successful", "paid", "confirmed"].includes(providerStatus)) {
+        credited = await atomicCredit(topupId, String(topup.userId), topup.amountEur);
+        if (!credited) { const fresh = await topupRef.get(); credited = fresh.data()?.status === "completed" || !!fresh.data()?.creditedAt; }
+        if (credited) {
+          const fresh = await topupRef.get(); const data = { id: fresh.id, ...fresh.data() };
+          await notifyTopupStatus(data, "completed");
+          const userDoc = await firestoreDb.collection("users").doc(String(topup.userId)).get();
+          if (userDoc.exists && userDoc.data()?.email) await sendTopupEmailWithHistory(data, userDoc.data(), "credited");
+        }
+      } else if (["failed", "expired", "cancelled", "canceled", "rejected", "declined"].includes(providerStatus)) {
+        await atomicFail(topupId);
+      }
+    } else {
+      const externalId = String(topup.externalId || "").trim();
+      if (!externalId) throw new Error("La référence de paiement du fournisseur est absente.");
+      const result = await verifyPayment(externalId);
+      providerStatus = String(result?.status || (result?.isPaid ? "completed" : "pending")).trim().toLowerCase();
+      if (result?.isPaid) {
+        credited = await atomicCredit(topupId, String(topup.userId), topup.amountEur);
+        if (!credited) { const fresh = await topupRef.get(); credited = fresh.data()?.status === "completed" || !!fresh.data()?.creditedAt; }
+        if (credited) {
+          const fresh = await topupRef.get(); const data = { id: fresh.id, ...fresh.data() };
+          await notifyTopupStatus(data, "completed");
+          const userDoc = await firestoreDb.collection("users").doc(String(topup.userId)).get();
+          if (userDoc.exists && userDoc.data()?.email) await sendTopupEmailWithHistory(data, userDoc.data(), "credited");
+        }
+      } else if (["failed", "expired", "cancelled", "canceled", "rejected", "declined"].includes(providerStatus)) {
+        await atomicFail(topupId);
+      }
+    }
+
+    const now = new Date().toISOString();
+    const claimRef = firestoreDb.collection("topup_claims").doc(topupId);
+    const claimSnap = await claimRef.get();
+    if (claimSnap.exists) await claimRef.set({
+      lastProviderCheckAt: now, lastProviderStatus: providerStatus,
+      ...(credited ? { status: "resolved", resolution: "provider_confirmed", resolvedAt: now } : {}),
+      updatedAt: now,
+    }, { merge: true });
+    const fresh = await topupRef.get();
+    const freshTopup = { id: fresh.id, ...fresh.data() } as any;
+    res.json({ ok: true, status: freshTopup.status, providerStatus, providerMessage, credited: freshTopup.status === "completed" || !!freshTopup.creditedAt, topup: formatTopup(freshTopup) });
+  } catch (error) {
+    console.error("[topups/admin:verify]", topupId, error);
+    res.status(502).json({ error: error instanceof Error ? error.message : "Impossible de vérifier cette recharge auprès du fournisseur." });
+  }
+});
+
+router.post("/admin/:id/credit", requireAdmin, async (req, res) => {
+  const topupId = String(req.params.id || "").trim();
+  const reason = String(req.body?.reason || "").trim().slice(0, 1000);
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(topupId)) { res.status(400).json({ error: "Identifiant de recharge invalide." }); return; }
+  if (reason.length < 5) { res.status(400).json({ error: "Ajoutez un motif comptable d’au moins 5 caractères." }); return; }
+  try {
+    const topupRef = firestoreDb.collection("topups").doc(topupId);
+    const claimRef = firestoreDb.collection("topup_claims").doc(topupId);
+    const adjustmentRef = firestoreDb.collection("admin_topup_adjustments").doc(topupId);
+    const messageRef = claimRef.collection("messages").doc();
+    const admin = (req as any).firebaseUser || {};
+    const now = new Date().toISOString();
+    let creditedAmount = 0;
+    let creditedUserId = "";
+    let previousStatus = "";
+    await firestoreDb.runTransaction(async (transaction) => {
+      const [topupSnap, adjustmentSnap, claimSnap] = await Promise.all([transaction.get(topupRef), transaction.get(adjustmentRef), transaction.get(claimRef)]);
+      if (!topupSnap.exists) throw new Error("Recharge introuvable.");
+      const current = topupSnap.data() || {};
+      if (String(current.userId || "").trim() === "") throw new Error("Le propriétaire de cette recharge est absent.");
+      if (current.status === "completed" || current.creditedAt || current.manualCreditAt || adjustmentSnap.exists) throw new Error("Cette recharge est déjà créditée. Aucun second crédit n’a été effectué.");
+      const rawAmount = current.requestedAmountEur ?? current.amountEurNum ?? current.amountEur;
+      const amount = Number(rawAmount);
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 5000) throw new Error("Le montant initial demandé est invalide. Crédit manuel annulé.");
+      creditedUserId = String(current.userId); creditedAmount = Number(amount.toFixed(4)); previousStatus = String(current.status || "unknown");
+      const userRef = firestoreDb.collection("users").doc(creditedUserId);
+      const userSnap = await transaction.get(userRef);
+      if (!userSnap.exists) throw new Error("Compte utilisateur introuvable. Aucun crédit effectué.");
+      let balance = Number.parseFloat(String(userSnap.data()?.balance ?? "0"));
+      if (!Number.isFinite(balance)) balance = 0;
+      const nextBalance = Number((balance + creditedAmount).toFixed(4));
+      const adminUid = String(admin.uid || "");
+      const adminEmail = String(admin.email || "");
+      transaction.update(userRef, { balance: nextBalance.toFixed(4), updatedAt: now });
+      transaction.update(topupRef, {
+        status: "completed", amountEur: creditedAmount.toFixed(4), amountEurNum: creditedAmount,
+        creditedAt: now, completedAt: now, updatedAt: now, creditSource: "manual_admin",
+        manualCreditAt: now, manualCreditedBy: adminUid, manualCreditedByEmail: adminEmail,
+        manualCreditReason: reason, manualCreditOriginalStatus: previousStatus,
+        manualCreditAmountEur: creditedAmount, newBalanceAfterCredit: nextBalance,
+      });
+      transaction.set(adjustmentRef, {
+        id: adjustmentRef.id, topupId, userId: creditedUserId, action: "manual_credit",
+        amountEur: creditedAmount, currency: "EUR", reason, previousStatus,
+        adminUid, adminEmail, createdAt: now,
+      });
+      if (claimSnap.exists) {
+        transaction.set(claimRef, { status: "resolved", resolution: "manual_credit", resolvedAt: now,
+          lastMessage: "Recharge créditée manuellement par l’administration.", lastMessageAt: now, updatedAt: now }, { merge: true });
+        transaction.set(messageRef, { id: messageRef.id, authorId: adminUid, authorRole: "support",
+          authorName: "Équipe Texerra", message: "Après vérification, nous avons crédité manuellement " + creditedAmount.toFixed(2) + " € sur votre portefeuille. Votre recharge est maintenant marquée comme créditée.",
+          createdAt: now, resolution: "manual_credit" });
+      }
+    });
+    const [freshTopup, userDoc] = await Promise.all([topupRef.get(), firestoreDb.collection("users").doc(creditedUserId).get()]);
+    const data = { id: freshTopup.id, ...freshTopup.data() };
+    await notifyTopupStatus(data, "completed").catch((error) => console.error("[topups/admin:credit] notification error:", error));
+    if (userDoc.exists && userDoc.data()?.email) await sendTopupEmailWithHistory(data, userDoc.data(), "credited").catch((error) => console.error("[topups/admin:credit] email error:", error));
+    res.json({ ok: true, status: "completed", amountEur: creditedAmount, topup: formatTopup(data) });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Le crédit manuel a échoué.";
+    const status = /déjà créditée|introuvable|invalide|absent/i.test(message) ? 409 : 500;
+    console.error("[topups/admin:credit]", topupId, error);
+    res.status(status).json({ error: message });
+  }
 });
 
 export default router;

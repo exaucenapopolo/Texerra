@@ -1048,6 +1048,9 @@ router.get("/topups", requireAdmin, async (req: Request, res: Response) => {
         externalId: d.externalId ?? null,
         provider: d.provider ?? d.paymentProvider ?? d.method ?? null,
         paymentMethod: d.paymentMethod ?? d.method ?? null,
+        creditSource: d.creditSource === "manual_admin" || d.manualCreditAt ? "manual_admin" : "provider",
+        manualCreditAt: d.manualCreditAt ?? null,
+        manualCreditReason: d.manualCreditReason ?? null,
         createdAt: getCreatedAtIso(d.createdAt),
       };
     });
@@ -1845,6 +1848,9 @@ router.get("/topups/export", requireAdmin, async (req: Request, res: Response) =
         countryIso: d.countryIso ?? null,
         localCurrency: d.localCurrency ?? null,
         amountLocal: num(d.amountLocal),
+        creditSource: d.creditSource === "manual_admin" || d.manualCreditAt ? "manual_admin" : "provider",
+        manualCreditAt: d.manualCreditAt ?? null,
+        manualCreditReason: d.manualCreditReason ?? null,
       });
     }
 
@@ -1862,8 +1868,8 @@ router.get("/topups/export", requireAdmin, async (req: Request, res: Response) =
     if (format === "xls" || format === "excel") {
       sendExcelWorkbook(res, `depots-${startIso.slice(0,10)}_${endIso.slice(0,10)}.xls`, [{
         name: "Dépôts",
-        headers: ["Date", "Utilisateur", "E-mail", "UID", "Montant (€)", "Pays", "Devise locale", "Montant local", "Statut", "Référence"],
-        rows: all.map((t) => [new Date(t.createdAt).toLocaleString("fr-FR"), t.userName, t.userEmail, t.userId, t.amountEur, t.countryIso, t.localCurrency, t.amountLocal, t.status, t.externalId]),
+        headers: ["Date", "Utilisateur", "E-mail", "UID", "Montant (€)", "Pays", "Devise locale", "Montant local", "Statut", "Origine du crédit", "Motif crédit manuel", "Référence"],
+        rows: all.map((t) => [new Date(t.createdAt).toLocaleString("fr-FR"), t.userName, t.userEmail, t.userId, t.amountEur, t.countryIso, t.localCurrency, t.amountLocal, t.status, t.creditSource === "manual_admin" ? "Crédit manuel admin" : "Confirmation fournisseur", t.manualCreditReason ?? "", t.externalId]),
       }]);
       return;
     }
@@ -1887,6 +1893,8 @@ router.get("/topups/export", requireAdmin, async (req: Request, res: Response) =
         "Devise locale",
         "Montant local",
         "Statut",
+        "Origine du crédit",
+        "Motif crédit manuel",
         "Référence",
       ]) + "\n"
     );
@@ -1902,6 +1910,8 @@ router.get("/topups/export", requireAdmin, async (req: Request, res: Response) =
           t.localCurrency ?? "",
           t.amountLocal ?? "",
           t.status,
+          t.creditSource === "manual_admin" ? "Crédit manuel admin" : "Confirmation fournisseur",
+          t.manualCreditReason ?? "",
           t.externalId ?? "",
         ]) + "\n"
       );

@@ -73,6 +73,7 @@ app.use(
 );
 
 app.use(express.json({
+  limit: "4mb",
   verify: (req, _res, buffer) => {
     const requestPath = String((req as any).originalUrl || (req as any).url || "").split("?")[0];
     if (requestPath.includes("/api/topups/ashtech/webhook")) {

@@ -1029,6 +1029,12 @@ function TopupHistoryItem({
           </button>
         )}
 
+        {topup.status !== "completed" && (
+          <a href={"/support?topup=" + encodeURIComponent(topup.id)} className="mt-1 inline-flex items-center justify-center rounded-xl border border-[#e7cabb] bg-[#fff7f1] px-3 py-2 text-[11px] font-bold text-[#9a4c2d] hover:bg-[#fceee5]">
+            Signaler un dépôt non crédité
+          </a>
+        )}
+
         {msg && (
           <div className={`flex items-start gap-2 text-[11px] px-2.5 py-2 rounded-lg ${
             msg.type === "error"
@@ -1087,6 +1093,11 @@ function TopupHistoryItem({
               {checking ? "Vérif…" : "Vérifier"}
             </button>
           )}
+        {topup.status !== "completed" && (
+          <a href={"/support?topup=" + encodeURIComponent(topup.id)} className="inline-flex items-center rounded-lg border border-[#e7cabb] bg-[#fff7f1] px-3 py-1.5 text-[11px] font-bold text-[#9a4c2d] hover:bg-[#fceee5]">
+            Signaler un dépôt non crédité
+          </a>
+        )}
         </div>
       </div>
 
@@ -1139,6 +1150,7 @@ export default function WalletPage() {
       return res.json();
     },
     enabled: !!user,
+    refetchInterval: 15_000,
   });
 
   const { data: topups, isLoading: loadingTopups } = useQuery<Topup[]>({
@@ -1152,6 +1164,7 @@ export default function WalletPage() {
       return res.json();
     },
     enabled: !!user,
+    refetchInterval: 15_000,
   });
 
   const { data: paymentAvailability } = useQuery<{

@@ -23,6 +23,7 @@ import ReviewsPage from "./pages/reviews.js";
 import AdminPage from "./pages/admin";
 import AdminNotificationsPage from "./pages/admin/Notifications";
 import AdminSupportTicketsPage from "./pages/admin/SupportTickets.js";
+import AdminTopupClaimsPage from "./pages/admin/TopupClaims.js";
 import AdminReviewsPage from "./pages/admin/Reviews.js";
 // ➕ NOUVEAU : pages légales
 import MentionsLegales from "./pages/mentions-legales";
@@ -938,6 +939,9 @@ function AppRoutes() {
           </Route>
           <Route path="/admin/support">
             <AdminRoute component={AdminSupportTicketsPage} />
+          </Route>
+          <Route path="/admin/topup-claims">
+            <AdminRoute component={AdminTopupClaimsPage} />
           </Route>
           <Route path="/admin/reviews">
             <AdminRoute component={AdminReviewsPage} />
