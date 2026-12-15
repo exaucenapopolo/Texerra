@@ -153,10 +153,11 @@ router.get("/", requireAuth, async (req, res) => {
 // PATCH /api/me — Mettre à jour le profil utilisateur
 router.patch("/", requireAuth, async (req, res) => {
   const userId = (req as any).userId as string;
-  const { name, phone, currency } = (req.body ?? {}) as {
+  const { name, phone, currency, avatarUrl } = (req.body ?? {}) as {
     name?: string;
     phone?: string;
     currency?: string;
+    avatarUrl?: unknown;
   };
 
   const updates: Record<string, any> = {
@@ -181,6 +182,31 @@ router.patch("/", requireAuth, async (req, res) => {
       return;
     }
     updates.currency = currency;
+  }
+
+  if (avatarUrl !== undefined) {
+    if (avatarUrl === null || avatarUrl === "") {
+      updates.avatarUrl = null;
+    } else {
+      const rawAvatarUrl = String(avatarUrl).trim();
+      let parsedAvatarUrl: URL;
+      try {
+        parsedAvatarUrl = new URL(rawAvatarUrl);
+      } catch {
+        res.status(400).json({ error: "Adresse de photo de profil invalide." });
+        return;
+      }
+      if (
+        rawAvatarUrl.length > 2048 ||
+        parsedAvatarUrl.protocol !== "https:" ||
+        parsedAvatarUrl.hostname !== "res.cloudinary.com" ||
+        !parsedAvatarUrl.pathname.startsWith("/do83voiqy/image/upload/")
+      ) {
+        res.status(400).json({ error: "La photo doit être hébergée sur le service d’images Texerra." });
+        return;
+      }
+      updates.avatarUrl = parsedAvatarUrl.toString();
+    }
   }
 
   // S'il n'y a que 'updatedAt', c'est qu'aucune modification valide n'a été passée
