@@ -630,6 +630,9 @@ export default function AdminPage() {
   const [profileData, setProfileData] = useState<any>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [balanceInput, setBalanceInput] = useState("");
+  const [balanceReason, setBalanceReason] = useState("");
+  const [balanceSaving, setBalanceSaving] = useState(false);
   const [messageDraft, setMessageDraft] = useState({ templateId: "", subject: "", body: "" });
   const [sendingMessage, setSendingMessage] = useState(false);
 
@@ -680,6 +683,12 @@ export default function AdminPage() {
       cancelled = true;
     };
   }, [user]);
+
+  useEffect(() => {
+    if (profileData?.user && profileData.user.id === profileUserId) {
+      setBalanceInput(String(Number(profileData.user.balance ?? 0)));
+    }
+  }, [profileData?.user?.id, profileData?.user?.balance, profileUserId]);
 
   useEffect(() => {
     if (!profileUserId || !firebaseToken) {
@@ -1104,6 +1113,89 @@ export default function AdminPage() {
       alert((e as Error).message);
     } finally {
       setExporting(null);
+    }
+  }
+
+  async function handleManualTopupCredit(topup: any) {
+    const reason = window.prompt("Motif comptable obligatoire (au moins 5 caractères) :");
+    if (reason === null) return;
+    if (reason.trim().length < 5) { setToast("Le motif comptable doit contenir au moins 5 caractères."); return; }
+    const amount = Number(topup.requestedAmountEur ?? topup.amountEur ?? 0);
+    if (!Number.isFinite(amount) || amount <= 0) { setToast("Montant initial du dépôt invalide."); return; }
+    if (!window.confirm("Créditer manuellement " + amount.toFixed(4) + " € sur le compte de " + (topup.user?.name || "cet utilisateur") + " ? Le crédit sera enregistré une seule fois.")) return;
+    try {
+      const response = await fetch("/api/topups/admin/" + encodeURIComponent(topup.id) + "/credit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + firebaseToken },
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Crédit manuel impossible.");
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["admin-topups"] }),
+        qc.invalidateQueries({ queryKey: ["admin-stats"] }),
+        qc.invalidateQueries({ queryKey: ["admin-chart"] }),
+      ]);
+      window.dispatchEvent(new Event("texerra:topup-updated"));
+      setToast("Dépôt crédité. Le solde, la comptabilité et la progression des objectifs ont été actualisés.");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Crédit manuel impossible.");
+    }
+  }
+
+  async function handleTopupStatusChange(topup: any, nextStatus: string) {
+    if (!nextStatus || nextStatus === topup.status) return;
+    const reason = window.prompt("Motif obligatoire pour l’historique du changement de statut :");
+    if (reason === null) return;
+    if (reason.trim().length < 5) { setToast("Le motif doit contenir au moins 5 caractères."); return; }
+    try {
+      const response = await fetch("/api/topups/admin/" + encodeURIComponent(topup.id) + "/status", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + firebaseToken },
+        body: JSON.stringify({ status: nextStatus, reason: reason.trim() }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Mise à jour du statut impossible.");
+      await qc.invalidateQueries({ queryKey: ["admin-topups"] });
+      setToast("Statut du dépôt mis à jour. Aucun solde n’a été crédité.");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Mise à jour du statut impossible.");
+      await qc.invalidateQueries({ queryKey: ["admin-topups"] });
+    }
+  }
+
+  async function handleSaveUserBalance() {
+    if (!profileUserId || !firebaseToken) return;
+    const normalized = balanceInput.trim().replace(",", ".");
+    const amount = Number(normalized);
+    if (!normalized || !Number.isFinite(amount) || amount < 0 || amount > 1_000_000_000) {
+      setToast("Saisissez un solde valide, positif ou nul.");
+      return;
+    }
+    if (balanceReason.trim().length < 5) {
+      setToast("Ajoutez un motif d’au moins 5 caractères.");
+      return;
+    }
+    try {
+      setBalanceSaving(true);
+      const response = await fetch("/api/admin/users/" + encodeURIComponent(profileUserId) + "/balance", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + firebaseToken },
+        body: JSON.stringify({ balance: amount, reason: balanceReason.trim() }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Modification du solde impossible.");
+      setProfileData((current: any) => current?.user?.id === profileUserId
+        ? { ...current, user: { ...current.user, balance: data.balance } }
+        : current);
+      setBalanceInput(String(data.balance));
+      setBalanceReason("");
+      setToast("Solde utilisateur modifié et opération enregistrée dans l’historique administratif.");
+      qc.invalidateQueries({ queryKey: ["admin-users"] });
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Modification du solde impossible.");
+    } finally {
+      setBalanceSaving(false);
     }
   }
 
@@ -1923,6 +2015,18 @@ export default function AdminPage() {
                                   <SendMailIcon />
                                 </ActionBtn>
                               )}
+                              {t.status !== "completed" && !t.creditedAt && (
+                                <button type="button" title="Créditer manuellement ce dépôt" onClick={() => handleManualTopupCredit(t)} className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100">Créditer</button>
+                              )}
+                              {t.status !== "completed" && !t.creditedAt && (
+                                <select aria-label="Modifier le statut du dépôt" title="Modifier le statut sans créditer le solde" value={t.status} onChange={(event) => handleTopupStatusChange(t, event.target.value)} className="max-w-[100px] rounded-md border bg-white px-1 py-1 text-[10px]">
+                                  <option value={t.status}>{t.status}</option>
+                                  <option value="pending">En attente</option>
+                                  <option value="failed">Échoué</option>
+                                  <option value="expired">Expiré</option>
+                                  <option value="cancelled">Annulé</option>
+                                </select>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -2246,6 +2350,21 @@ export default function AdminPage() {
                   <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs text-muted-foreground">Commandes réussies</div><div className="text-lg font-bold text-emerald-700">{profileData.user.stats.completedOrders}</div></div>
                   <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs text-muted-foreground">Solde actuel</div><div className="text-lg font-bold">{Number(profileData.user.balance || 0).toFixed(2)} €</div></div>
                 </div>
+                <section className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 space-y-3">
+                  <div>
+                    <h4 className="font-semibold text-sm">Modifier le solde du portefeuille</h4>
+                    <p className="mt-1 text-[11px] leading-5 text-muted-foreground">Cette opération remplace le solde actuel par le montant saisi. Elle est tracée séparément et ne crée pas un dépôt artificiel dans la comptabilité.</p>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-[1fr_2fr_auto] sm:items-end">
+                    <label className="block text-xs font-semibold">Nouveau solde (€)
+                      <input type="number" min="0" step="0.0001" value={balanceInput} onChange={(event) => setBalanceInput(event.target.value)} className="mt-1 w-full rounded-lg border bg-white px-3 py-2 text-sm"/>
+                    </label>
+                    <label className="block text-xs font-semibold">Motif obligatoire
+                      <textarea value={balanceReason} onChange={(event) => setBalanceReason(event.target.value)} rows={2} maxLength={1000} placeholder="Expliquez pourquoi vous modifiez ce solde…" className="mt-1 w-full rounded-lg border bg-white px-3 py-2 text-xs"/>
+                    </label>
+                    <button type="button" onClick={handleSaveUserBalance} disabled={balanceSaving || balanceReason.trim().length < 5 || !balanceInput.trim()} className="rounded-lg bg-[#29231f] px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">{balanceSaving ? "Enregistrement…" : "Enregistrer le solde"}</button>
+                  </div>
+                </section>
                 {profileData.user.affiliate && <div className="rounded-xl border border-orange-200 bg-orange-50 p-3 text-sm"><strong>Client attribué à :</strong> {profileData.user.affiliate.name} · {profileData.user.affiliate.affiliateCode} · {profileData.user.affiliate.country || "Pays non renseigné"}</div>}
                 <section><h4 className="font-semibold mb-2">Dernières commandes et numéros achetés</h4><div className="overflow-hidden border rounded-xl"><table className="w-full text-xs"><thead className="bg-slate-50"><tr><th className="p-2 text-left">Date</th><th className="p-2 text-left">Pays</th><th className="p-2 text-left">Service</th><th className="p-2 text-left">Numéro</th><th className="p-2 text-left">Code SMS</th><th className="p-2 text-left">Statut</th><th className="p-2 text-right">Prix</th></tr></thead><tbody>{(profileData.orders || []).map((o: any) => { const c = resolveCountry(o.phoneNumber, o.countryCode); return <tr key={o.id} className="border-t"><td className="p-2 whitespace-nowrap">{new Date(o.createdAt).toLocaleString("fr-FR")}</td><td className="p-2">{c.flag} {c.name}</td><td className="p-2">{o.serviceName || o.serviceCode}</td><td className="p-2 font-mono">{o.phoneNumber}</td><td className="p-2 font-mono font-semibold">{o.smsCode || "—"}</td><td className="p-2">{o.status}</td><td className="p-2 text-right">{Number(o.price || 0).toFixed(2)} €</td></tr>; })}{!profileData.orders?.length && <tr><td colSpan={7} className="p-3 text-center text-muted-foreground">Aucune commande trouvée.</td></tr>}</tbody></table></div></section>
                 <section>
