@@ -2059,15 +2059,21 @@ router.post("/admin/:id/credit", requireAdmin, async (req, res) => {
           createdAt: now, resolution: "manual_credit" });
       }
     });
-    const [freshTopup, userDoc] = await Promise.all([topupRef.get(), firestoreDb.collection("users").doc(creditedUserId).get()]);
+    const [freshTopup, userDoc, claimDoc] = await Promise.all([
+      topupRef.get(),
+      firestoreDb.collection("users").doc(creditedUserId).get(),
+      claimRef.get(),
+    ]);
     const data = { id: freshTopup.id, ...freshTopup.data() };
     await notifyTopupStatus(data, "completed").catch((error) => console.error("[topups/admin:credit] notification error:", error));
-    if (userDoc.exists && userDoc.data()?.email) {
-      await sendTopupEmailWithHistory(data, userDoc.data(), "credited").catch((error) => console.error("[topups/admin:credit] email error:", error));
+    const userData = userDoc.data() || {};
+    const customerEmail = String(userData.email || claimDoc.data()?.customerEmail || "").trim();
+    if (userDoc.exists && customerEmail) {
+      await sendTopupEmailWithHistory(data, { ...userData, email: customerEmail }, "credited").catch((error) => console.error("[topups/admin:credit] email error:", error));
       if (customerNote) {
         await sendAdminContactEmail({
-          to: String(userDoc.data()?.email),
-          name: String(userDoc.data()?.name || "Client"),
+          to: customerEmail,
+          name: String(userData.name || "Client"),
           subject: "Votre réclamation de dépôt a été acceptée",
           message: "Après vérification, votre dépôt a été crédité manuellement à hauteur de " + creditedAmount.toFixed(2) + " €.\n\nNote de l’équipe :\n" + customerNote,
           dashboardUrl: "https://www.texerra.site/wallet",
