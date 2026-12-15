@@ -3,6 +3,7 @@ import { Switch, Route, useLocation, Router as WouterRouter, Redirect, Link } fr
 import { QueryClient, QueryClientProvider, dehydrate, hydrate } from "@tanstack/react-query";
 import { isPublicCacheableQuery, PUBLIC_QUERY_CACHE_KEY, PUBLIC_QUERY_CACHE_MAX_AGE } from "./lib/offline-persistence";
 import { motion } from "framer-motion";
+import { MessageCircle } from "lucide-react";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, useAuth } from "./lib/auth-context";
@@ -23,6 +24,7 @@ import ReviewsPage from "./pages/reviews.js";
 import AdminPage from "./pages/admin";
 import AdminNotificationsPage from "./pages/admin/Notifications";
 import AdminSupportTicketsPage from "./pages/admin/SupportTickets.js";
+import AdminSupportChatPage from "./pages/admin/SupportChat.js";
 import AdminTopupClaimsPage from "./pages/admin/TopupClaims.js";
 import AdminReviewsPage from "./pages/admin/Reviews.js";
 // ➕ NOUVEAU : pages légales
@@ -772,6 +774,13 @@ function ProtectedRoute({ component: Component }: { component: React.ComponentTy
 /* Protection défensive côté frontend (redirection).                  */
 /* ⚠️ La vraie protection est côté serveur (requireAdmin).            */
 /* ────────────────────────────────────────────────────────────────── */
+function BareProtectedRoute({ component: Component }: { component: React.ComponentType }) {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (!user) return <Redirect to="/sign-in" />;
+  return <Component />;
+}
+
 function AdminRoute({ component: Component }: { component: React.ComponentType }) {
   const { user, loading } = useAuth();
   if (loading) return null;
@@ -813,6 +822,7 @@ function AffiliateAdminRoute({ component: Component }: { component: React.Compon
 
 function AppRoutes() {
   const [location] = useLocation();
+  const { user } = useAuth();
 
   // Supprime l'ancien chemin de reprise : il ne doit jamais remplacer
   // une URL explicitement ouverte depuis un lien, une notification ou un partage.
@@ -903,7 +913,7 @@ function AppRoutes() {
             <Layout><ReviewsPage /></Layout>
           </Route>
           <Route path="/support">
-            <ProtectedRoute component={SupportPage} />
+            <BareProtectedRoute component={SupportPage} />
           </Route>
 
           {/* ➕ NOUVEAU : pages légales */}
@@ -931,6 +941,11 @@ function AppRoutes() {
             <Layout>
               <Partners />
             </Layout>
+          </Route>
+
+          {/* Espace de messagerie réservé aux comptes autorisés du support. */}
+          <Route path="/admin/support-chat">
+            <BareProtectedRoute component={AdminSupportChatPage} />
           </Route>
 
           {/* Sous-routes administrateur déclarées avant /admin. */}
@@ -986,6 +1001,11 @@ function AppRoutes() {
           </Route>
         </Switch>
       </TooltipProvider>
+      {user && !location.startsWith("/support") && !location.startsWith("/admin") && location !== "/sign-in" && location !== "/sign-up" && (
+        <Link href="/support" aria-label="Contacter le support Texerra" title="Contacter le support" className="fixed bottom-5 right-4 z-[90] flex h-14 w-14 items-center justify-center rounded-full border border-white/30 bg-[#b95634] text-white shadow-xl shadow-[#6b351f]/20 transition-transform hover:scale-105 active:scale-95 sm:right-6">
+          <MessageCircle className="h-6 w-6" />
+        </Link>
+      )}
       <Toaster />
       <OfflineStatus />
       <PwaManager />

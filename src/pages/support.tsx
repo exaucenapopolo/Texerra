@@ -4,6 +4,7 @@ import { ArrowLeft, LifeBuoy, Loader2, MessageCircle, Send } from "lucide-react"
 import { Link } from "wouter";
 import { useAuth } from "../lib/auth-context.js";
 import { useMeta } from "../lib/use-meta.js";
+import { SupportMessenger } from "../components/support/SupportMessenger.js";
 
 const CLOUDINARY_UPLOAD_ENDPOINT = "https://api.cloudinary.com/v1_1/do83voiqy/image/upload";
 const CLOUDINARY_UPLOAD_PRESET = "afrikdigitalo_upload";
@@ -317,6 +318,10 @@ function TopupClaimPage({ topupId }: { topupId: string }) {
 }
 
 export default function SupportPage() {
-  const topupId = new URLSearchParams(window.location.search).get("topup") || "";
-  return topupId ? <TopupClaimPage topupId={topupId} /> : <OrderSupportPage />;
+  const params = new URLSearchParams(window.location.search);
+  const topupId = params.get("topup") || "";
+  const orderId = params.get("order") || "";
+  if (topupId) return <TopupClaimPage topupId={topupId} />;
+  if (orderId) return <OrderSupportPage />;
+  return <SupportMessenger />;
 }

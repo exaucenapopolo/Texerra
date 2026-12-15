@@ -23,6 +23,7 @@ import adminRouter from "../handlers/admin.js";
 import affiliateRouter from "../handlers/affiliate.js";
 import notificationsRouter from "../handlers/notifications.js";
 import supportRouter from "../handlers/support.js";
+import supportChatRouter from "../handlers/support-chat.js";
 import reviewsRouter from "../handlers/reviews.js";
 import statusRouter from "../handlers/status.js";
 
@@ -93,6 +94,7 @@ app.use("/api/services", servicesRouter);
 app.use("/api/orders", ordersRouter);
 app.use("/api/notifications", notificationsRouter);
 app.use("/api/support", supportRouter);
+app.use("/api/support-chat", supportChatRouter);
 app.use("/api/reviews", reviewsRouter);
 app.use("/api/status", statusRouter);
 app.use("/api/payments", paymentsRouter);
