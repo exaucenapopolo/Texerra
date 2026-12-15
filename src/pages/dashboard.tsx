@@ -1466,6 +1466,7 @@ function ReviewComposer() {
         <>
           {review?.status === "pending" && <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">Votre avis a été reçu et attend sa validation par l’équipe Texerra.</p>}
           {review?.status === "approved" && <p className="rounded-lg bg-emerald-50 p-3 text-xs text-emerald-800">Votre avis est publié. Vous pouvez le modifier ; toute modification sera vérifiée avant une nouvelle publication.</p>}
+          {review?.status === "rejected" && <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs leading-5 text-red-800"><strong>Votre avis n’a pas été publié.</strong>{review.adminNote ? " Motif : " + review.adminNote : " Vous pouvez le modifier puis le soumettre à nouveau."}</p>}
           <div className="flex items-center gap-1" aria-label={`Note sélectionnée : ${rating} sur 5`}>
             {Array.from({ length: 5 }, (_, index) => <button key={index} type="button" onClick={() => setRating(index + 1)} aria-label={`Noter ${index + 1} sur 5`} className={`text-2xl leading-none ${index < rating ? "text-amber-500" : "text-gray-300"}`}>★</button>)}
           </div>
