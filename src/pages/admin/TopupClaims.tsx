@@ -164,7 +164,13 @@ export default function AdminTopupClaimsPage() {
       setError("");
       setProviderFeedback("Crédit manuel effectué : " + Number(data.amountEur || 0).toFixed(4) + " € sur la recharge originale.");
       await refresh();
-      await qc.invalidateQueries({ queryKey: ["/api/support/admin/topup-claims", activeId] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["/api/support/admin/topup-claims", activeId] }),
+        qc.invalidateQueries({ queryKey: ["admin-topups"] }),
+        qc.invalidateQueries({ queryKey: ["admin-stats"] }),
+        qc.invalidateQueries({ queryKey: ["admin-chart"] }),
+      ]);
+      window.dispatchEvent(new Event("texerra:topup-updated"));
     },
     onError: (reason) => setError(reason instanceof Error ? reason.message : "Crédit manuel impossible."),
   });
@@ -296,9 +302,6 @@ export default function AdminTopupClaimsPage() {
                       Vérifier chez le fournisseur
                     </button>
                     <button onClick={() => statusMutation.mutate("in_progress")} disabled={statusMutation.isPending} className="rounded-lg border px-3 py-2 text-[11px] font-bold">Prendre en charge</button>
-                    <button onClick={() => statusMutation.mutate("resolved")} disabled={statusMutation.isPending} className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-bold text-emerald-700">
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Résoudre
-                    </button>
                   </div>
                 </div>
 
