@@ -1,12 +1,11 @@
 import { Router, type Request, type Response } from "express";
 import { FieldValue } from "firebase-admin/firestore";
-import crypto from "crypto";
-import { getStorage } from "firebase-admin/storage";
 import { firestoreDb } from "../lib/firebase-admin.js";
 import { requireAdmin, requireAuth } from "../lib/requireAuth.js";
 import { sendUserPush } from "../lib/push-notifications.js";
 import { recordUserCommunication } from "../lib/user-communication-history.js";
 import { GRIZZLY_COUNTRIES } from "../lib/grizzlysms.js";
+import { sendAdminContactEmail, sendAdminNotificationEmail } from "../lib/mailer.js";
 
 const router = Router();
 const ALLOWED_TICKET_STATUSES = new Set(["open", "in_progress", "resolved", "closed"]);
@@ -25,6 +24,26 @@ async function loadMessages(ticketRef: FirebaseFirestore.DocumentReference, limi
   const snap = await ticketRef.collection("messages").orderBy("createdAt", "asc").limit(limit).get();
   return snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
 }
+function normalizeCloudinaryAttachments(value: unknown, max = 3): Array<{ name: string; url: string; contentType: string }> {
+  if (value == null) return [];
+  if (!Array.isArray(value) || value.length > max) throw new Error(`Joignez ${max} images maximum.`);
+  return value.map((item: any) => {
+    const url = String(typeof item === "string" ? item : item?.url ?? "").trim();
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { throw new Error("Une pièce jointe possède un lien invalide."); }
+    if (parsed.protocol !== "https:" || parsed.hostname !== "res.cloudinary.com" ||
+        !parsed.pathname.startsWith("/do83voiqy/image/upload/")) {
+      throw new Error("Les captures doivent être hébergées sur le service de stockage Texerra.");
+    }
+    const contentType = String(item?.contentType ?? item?.mimeType ?? "image/jpeg").toLowerCase();
+    if (!["image/jpeg", "image/png", "image/webp"].includes(contentType)) {
+      throw new Error("Format de capture non accepté. Utilisez JPG, PNG ou WEBP.");
+    }
+    const name = String(item?.name ?? "capture").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120);
+    return { name, url: parsed.toString(), contentType };
+  });
+}
+
 async function ownedOrder(orderId: string, userId: string) {
   const ref = firestoreDb.collection("orders").doc(orderId);
   const snap = await ref.get();
@@ -64,8 +83,11 @@ router.post("/orders/:orderId", requireAuth, async (req: Request, res: Response)
     const orderId = safeOrderId(req.params.orderId);
     const message = String(req.body?.message ?? "").trim();
     if (!orderId) { res.status(400).json({ error: "Identifiant de commande invalide." }); return; }
-    if (message.length < 8 || message.length > 2000) {
-      res.status(400).json({ error: "Votre message doit contenir entre 8 et 2 000 caractères." }); return;
+    let attachments: Array<{ name: string; url: string; contentType: string }>;
+    try { attachments = normalizeCloudinaryAttachments(req.body?.attachments, 3); }
+    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : "Pièce jointe invalide." }); return; }
+    if ((message.length < 8 && !attachments.length) || message.length > 2000) {
+      res.status(400).json({ error: "Rédigez un message de 8 à 2 000 caractères ou joignez une capture d’écran." }); return;
     }
     const userId = (req as any).userId as string;
     const order = await ownedOrder(orderId, userId);
@@ -81,17 +103,20 @@ router.post("/orders/:orderId", requireAuth, async (req: Request, res: Response)
     const countryId = Number(order.data.countryCode);
     const country = GRIZZLY_COUNTRIES[countryId];
     const userSnap = await firestoreDb.collection("users").doc(userId).get();
+    const userData = userSnap.data() || {};
+    const customerName = String(userData.name ?? "Client");
+    const customerEmail = String(userData.email ?? "");
     const batch = firestoreDb.batch();
     batch.set(messageRef, {
       id: messageRef.id, authorId: userId, authorRole: "customer",
-      authorName: String(userSnap.data()?.name ?? "Client"), message, createdAt: now,
+      authorName: customerName, message, attachments, createdAt: now,
     });
     batch.set(ticketRef, {
       id: orderId,
       orderId,
       userId,
-      customerName: String(userSnap.data()?.name ?? "Client"),
-      customerEmail: String(userSnap.data()?.email ?? ""),
+      customerName,
+      customerEmail,
       serviceName: String(order.data.serviceName ?? order.data.serviceCode ?? "Service"),
       serviceCode: String(order.data.serviceCode ?? ""),
       phoneNumber: String(order.data.phoneNumber ?? ""),
@@ -99,12 +124,29 @@ router.post("/orders/:orderId", requireAuth, async (req: Request, res: Response)
       countryName: country?.fr ?? String(order.data.countryCode ?? ""),
       orderStatus: String(order.data.status ?? ""),
       status: "open",
-      lastMessage: message.slice(0, 240),
+      lastMessage: (message || "Capture(s) jointe(s)").slice(0, 240),
       lastMessageAt: now,
       updatedAt: now,
       ...(previous.exists ? {} : { createdAt: now }),
     }, { merge: true });
     await batch.commit();
+
+    const proofLines = attachments.map((file) => file.url).join("\\n");
+    await sendAdminNotificationEmail({
+      subject: "Nouvelle assistance client — commande " + orderId,
+      message: [
+        "Une demande d’assistance sur une commande vient d’être reçue.",
+        "Client : " + customerName,
+        "E-mail : " + (customerEmail || "non renseigné"),
+        "Commande : " + orderId,
+        "Service : " + String(order.data.serviceName ?? order.data.serviceCode ?? "Service"),
+        "Téléphone : " + String(order.data.phoneNumber ?? ""),
+        "Message : " + (message || "Le client a joint une capture d’écran."),
+        attachments.length ? "Captures Cloudinary :\\n" + proofLines : "",
+      ].filter(Boolean).join("\\n"),
+      dashboardUrl: "https://www.texerra.site/admin/support",
+    }).catch((error) => console.error("[support/order:admin-email]", error));
+
     res.status(previous.exists ? 200 : 201).json({
       ok: true, ticketId: orderId, status: "open",
       messages: await loadMessages(ticketRef),
@@ -272,17 +314,19 @@ router.get("/topups/:topupId", requireAuth, async (req: Request, res: Response) 
 });
 
 router.post("/topups/:topupId", requireAuth, async (req: Request, res: Response) => {
-  const uploadedPaths: string[] = [];
   try {
     const topupId = safeTopupId(req.params.topupId);
     const userId = (req as any).userId as string;
     const email = String(req.body?.email || "").trim().toLowerCase().slice(0, 180);
     const message = String(req.body?.message || "").trim();
-    const screenshots = Array.isArray(req.body?.screenshots) ? req.body.screenshots : [];
     if (!topupId) { res.status(400).json({ error: "Identifiant de recharge invalide." }); return; }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { res.status(400).json({ error: "Saisissez une adresse e-mail valide." }); return; }
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) { res.status(400).json({ error: "Saisissez une adresse e-mail valide." }); return; }
     if (message.length < 8 || message.length > 2000) { res.status(400).json({ error: "Votre explication doit contenir entre 8 et 2 000 caractères." }); return; }
-    if (!screenshots.length || screenshots.length > 3) { res.status(400).json({ error: "Joignez au moins une capture d’écran (3 au maximum)." }); return; }
+    let screenshots: Array<{ name: string; url: string; contentType: string }>;
+    try { screenshots = normalizeCloudinaryAttachments(req.body?.screenshots, 3); }
+    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : "Capture invalide." }); return; }
+    if (!screenshots.length) { res.status(400).json({ error: "Joignez au moins une capture d’écran (3 au maximum)." }); return; }
+
     const topupRef = firestoreDb.collection("topups").doc(topupId);
     const topupSnap = await topupRef.get();
     if (!topupSnap.exists || String(topupSnap.data()?.userId || "") !== userId) { res.status(404).json({ error: "Recharge introuvable." }); return; }
@@ -293,37 +337,47 @@ router.post("/topups/:topupId", requireAuth, async (req: Request, res: Response)
     if (previous.exists && String(previous.data()?.userId || "") !== userId) { res.status(409).json({ error: "Cette réclamation est déjà associée à un autre compte." }); return; }
     const userSnap = await firestoreDb.collection("users").doc(userId).get();
     const customerName = String(userSnap.data()?.name || "Client").slice(0, 120);
-    const bucketName = String(process.env.FIREBASE_STORAGE_BUCKET || "texerra-d2506.firebasestorage.app").trim();
-    const bucket = getStorage().bucket(bucketName);
-    const storedScreenshots: Array<{ name: string; url: string; contentType: string; path: string }> = [];
-    for (const item of screenshots) {
-      const mimeType = String(item?.mimeType || "").toLowerCase();
-      const ext = mimeType === "image/jpeg" ? "jpg" : mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "";
-      if (!ext) { res.status(400).json({ error: "Format de capture non accepté. Utilisez JPG, PNG ou WEBP." }); return; }
-      const encoded = String(item?.dataBase64 || "").replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "").trim();
-      if (!encoded || encoded.length > 1_300_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) { res.status(400).json({ error: "Une capture est vide ou trop volumineuse (900 Ko maximum par image)." }); return; }
-      const buffer = Buffer.from(encoded, "base64");
-      if (!buffer.length || buffer.length > 900 * 1024) { res.status(400).json({ error: "Chaque capture doit faire 900 Ko maximum." }); return; }
-      const fileName = String(item?.name || ("capture." + ext)).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120);
-      const path = "topup-claims/" + userId + "/" + topupId + "/" + crypto.randomUUID() + "." + ext;
-      const token = crypto.randomUUID();
-      await bucket.file(path).save(buffer, { resumable: false, metadata: { contentType: mimeType, cacheControl: "private, max-age=3600", metadata: { firebaseStorageDownloadTokens: token } } });
-      uploadedPaths.push(path);
-      const url = "https://firebasestorage.googleapis.com/v0/b/" + encodeURIComponent(bucketName) + "/o/" + encodeURIComponent(path) + "?alt=media&token=" + token;
-      storedScreenshots.push({ name: fileName, url, contentType: mimeType, path });
-    }
     const now = new Date().toISOString();
     const messageRef = claimRef.collection("messages").doc();
     const batch = firestoreDb.batch();
-    batch.set(messageRef, { id: messageRef.id, authorId: userId, authorRole: "customer", authorName: customerName, message, attachments: storedScreenshots.map(({ name, url, contentType }) => ({ name, url, contentType })), createdAt: now });
+    batch.set(messageRef, {
+      id: messageRef.id, authorId: userId, authorRole: "customer", authorName: customerName,
+      message, attachments: screenshots, createdAt: now,
+    });
     batch.set(claimRef, {
-      id: topupId, topupId, userId, customerName, customerEmail: email, amountEur: Number(topup.requestedAmountEur ?? topup.amountEurNum ?? topup.amountEur ?? 0),
-      provider: String(topup.provider || ""), method: String(topup.method || ""), reference: String(topup.reference || topup.externalId || ""),
-      topupStatus: String(topup.status || "pending"), status: "open", lastMessage: message.slice(0, 240), lastMessageAt: now, updatedAt: now,
+      id: topupId, topupId, userId, customerName, customerEmail: email,
+      amountEur: Number(topup.requestedAmountEur ?? topup.amountEurNum ?? topup.amountEur ?? 0),
+      provider: String(topup.provider || ""), method: String(topup.method || ""),
+      reference: String(topup.reference || topup.externalId || ""), topupStatus: String(topup.status || "pending"),
+      status: "open", decision: null, adminDecisionNote: null,
+      lastMessage: message.slice(0, 240), lastMessageAt: now, updatedAt: now,
       ...(previous.exists ? {} : { createdAt: now }),
     }, { merge: true });
     await batch.commit();
-    res.status(previous.exists ? 200 : 201).json({ ok: true, claimId: topupId, status: "open", claim: { id: topupId, userId, customerName, customerEmail: email, amountEur: Number(topup.requestedAmountEur ?? topup.amountEurNum ?? topup.amountEur ?? 0), screenshots: storedScreenshots, status: "open" }, messages: await loadMessages(claimRef) });
+
+    await sendAdminNotificationEmail({
+      subject: "Nouvelle réclamation de dépôt — " + topupId,
+      message: [
+        "Une réclamation de dépôt vient d’être envoyée.",
+        "Client : " + customerName,
+        "E-mail : " + email,
+        "Montant : " + Number(topup.requestedAmountEur ?? topup.amountEurNum ?? topup.amountEur ?? 0).toFixed(4) + " €",
+        "Dépôt : " + topupId,
+        "Statut actuel : " + String(topup.status || "pending"),
+        "Référence : " + String(topup.reference || topup.externalId || "non renseignée"),
+        "Explication : " + message,
+        "Captures Cloudinary :\\n" + screenshots.map((file) => file.url).join("\\n"),
+      ].join("\\n"),
+      dashboardUrl: "https://www.texerra.site/admin/topup-claims",
+    }).catch((error) => console.error("[support/topup:admin-email]", error));
+
+    res.status(previous.exists ? 200 : 201).json({
+      ok: true, claimId: topupId, status: "open",
+      claim: { id: topupId, userId, customerName, customerEmail: email,
+        amountEur: Number(topup.requestedAmountEur ?? topup.amountEurNum ?? topup.amountEur ?? 0),
+        screenshots, status: "open" },
+      messages: await loadMessages(claimRef),
+    });
   } catch (error) {
     console.error("[support/topup:post]", error);
     res.status(500).json({ error: "Votre réclamation n’a pas pu être transmise. Réessayez." });
@@ -381,6 +435,77 @@ router.patch("/admin/topup-claims/:id", requireAdmin, async (req: Request, res: 
     const ref = firestoreDb.collection("topup_claims").doc(id); const snap = await ref.get(); if (!snap.exists) { res.status(404).json({ error: "Réclamation introuvable." }); return; }
     const now = new Date().toISOString(); await ref.set({ status, updatedAt: now, ...(status === "resolved" || status === "closed" ? { resolvedAt: now } : {}) }, { merge: true }); res.json({ ok: true, status });
   } catch (error) { console.error("[support/admin:topup-claim:status]", error); res.status(500).json({ error: "Impossible de modifier le statut." }); }
+});
+
+
+router.post("/admin/topup-claims/:id/decision", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const id = safeTopupId(req.params.id);
+    const decision = String(req.body?.decision ?? "");
+    const note = String(req.body?.note ?? "").trim().slice(0, 1200);
+    if (!id || decision !== "rejected" || note.length < 8) {
+      res.status(400).json({ error: "Pour refuser une réclamation, une note explicative d’au moins 8 caractères est obligatoire." });
+      return;
+    }
+    const claimRef = firestoreDb.collection("topup_claims").doc(id);
+    const topupRef = firestoreDb.collection("topups").doc(id);
+    const messageRef = claimRef.collection("messages").doc();
+    const admin = (req as any).firebaseUser || {};
+    const now = new Date().toISOString();
+    let claimData: any = {};
+    await firestoreDb.runTransaction(async (transaction) => {
+      const [claimSnap, topupSnap] = await Promise.all([transaction.get(claimRef), transaction.get(topupRef)]);
+      if (!claimSnap.exists) throw new Error("Réclamation introuvable.");
+      if (!topupSnap.exists) throw new Error("Recharge associée introuvable.");
+      const topup = topupSnap.data() || {};
+      if (topup.status === "completed" || topup.creditedAt || topup.manualCreditAt) {
+        throw new Error("Cette recharge est déjà créditée. Elle ne peut pas être refusée comme non créditée.");
+      }
+      claimData = claimSnap.data() || {};
+      if (claimData.decision === "rejected") throw new Error("Cette réclamation a déjà été refusée.");
+      const userId = String(claimData.userId || "");
+      if (!userId) throw new Error("Le propriétaire de la réclamation est absent.");
+      transaction.set(claimRef, {
+        status: "closed", decision: "rejected", adminDecisionNote: note,
+        decisionAt: now, moderatedBy: String(admin.uid || ""), updatedAt: now,
+        resolvedAt: now, lastMessage: "Réclamation refusée après vérification : " + note.slice(0, 180),
+        lastMessageAt: now,
+      }, { merge: true });
+      transaction.set(messageRef, {
+        id: messageRef.id, authorId: String(admin.uid || ""), authorRole: "support",
+        authorName: "Équipe Texerra",
+        message: "Après vérification, votre réclamation de dépôt a été refusée.\\n\\nMotif : " + note,
+        createdAt: now, decision: "rejected",
+      });
+    });
+
+    const userId = String(claimData.userId || "");
+    const userRef = firestoreDb.collection("users").doc(userId);
+    const userSnap = await userRef.get();
+    const userData = userSnap.data() || {};
+    const title = "Votre réclamation de dépôt a été refusée";
+    const notificationRef = userRef.collection("notifications").doc("topup-claim-decision-" + id);
+    await notificationRef.set({
+      id: notificationRef.id, type: "support_reply", title,
+      message: "Votre réclamation a été examinée. Consultez son motif dans votre espace Texerra.",
+      topupId: id, url: "/support?topup=" + encodeURIComponent(id),
+      read: false, createdAt: now,
+    }).catch((error) => console.warn("[support/topup-claim:notification]", error));
+    if (userData.email) {
+      await sendAdminContactEmail({
+        to: String(userData.email), name: String(userData.name || claimData.customerName || "Client"),
+        subject: "Réponse à votre réclamation de dépôt — Texerra SMS",
+        message: "Après vérification, votre réclamation concernant le dépôt " + id + " n’a pas pu être acceptée.\\n\\nMotif communiqué par notre équipe :\\n" + note + "\\n\\nVous pouvez consulter votre dossier depuis votre espace Texerra.",
+        dashboardUrl: "https://www.texerra.site/wallet",
+      }).catch((error) => console.error("[support/topup-claim:decision-email]", error));
+    }
+    res.json({ ok: true, decision: "rejected", status: "closed", note });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Impossible de traiter cette décision.";
+    const status = /introuvable|absent|déjà/i.test(message) ? 409 : 500;
+    console.error("[support/topup-claim:decision]", error);
+    res.status(status).json({ error: message });
+  }
 });
 
 export default router;
