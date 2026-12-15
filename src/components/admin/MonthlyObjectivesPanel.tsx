@@ -158,7 +158,12 @@ export default function AdminMonthlyObjectivesPanel({ token }: Props) {
   useEffect(() => {
     void load(true);
     const interval = window.setInterval(() => void load(false), 60_000);
-    return () => window.clearInterval(interval);
+    const handleTopupUpdated = () => { void load(false); };
+    window.addEventListener("texerra:topup-updated", handleTopupUpdated);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("texerra:topup-updated", handleTopupUpdated);
+    };
   }, [load]);
 
   async function saveObjectives() {
