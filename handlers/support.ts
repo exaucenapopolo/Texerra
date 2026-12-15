@@ -320,7 +320,7 @@ router.post("/topups/:topupId", requireAuth, async (req: Request, res: Response)
     const email = String(req.body?.email || "").trim().toLowerCase().slice(0, 180);
     const message = String(req.body?.message || "").trim();
     if (!topupId) { res.status(400).json({ error: "Identifiant de recharge invalide." }); return; }
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) { res.status(400).json({ error: "Saisissez une adresse e-mail valide." }); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { res.status(400).json({ error: "Saisissez une adresse e-mail valide." }); return; }
     if (message.length < 8 || message.length > 2000) { res.status(400).json({ error: "Votre explication doit contenir entre 8 et 2 000 caractères." }); return; }
     let screenshots: Array<{ name: string; url: string; contentType: string }>;
     try { screenshots = normalizeCloudinaryAttachments(req.body?.screenshots, 3); }
