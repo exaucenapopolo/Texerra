@@ -1132,7 +1132,7 @@ router.get("/users", requireAdmin, async (req: Request, res: Response) => {
       const profileDocs = userRefs.length ? await firestoreDb.getAll(...userRefs) : [];
       const users = profileDocs.filter((doc) => doc.exists).map((doc) => {
         const d = doc.data()!; const stat = rankMap.get(doc.id)!;
-        return { id: doc.id, name: d.name ?? "", email: d.email ?? "", phone: d.phone ?? "", countryIso: d.countryIso ?? "", countryName: d.countryName ?? "", countryFlag: d.countryFlag ?? "", balance: num(d.balance, 0) ?? 0, createdAt: getCreatedAtIso(d.createdAt), lastExportedAt: d.lastExportedAt ?? null, exportCount: Number(d.exportCount ?? 0), stats: stat, affiliate: null as any };
+        return { id: doc.id, name: d.name ?? "", avatarUrl: d.avatarUrl ?? null, email: d.email ?? "", phone: d.phone ?? "", countryIso: d.countryIso ?? "", countryName: d.countryName ?? "", countryFlag: d.countryFlag ?? "", balance: num(d.balance, 0) ?? 0, createdAt: getCreatedAtIso(d.createdAt), lastExportedAt: d.lastExportedAt ?? null, exportCount: Number(d.exportCount ?? 0), stats: stat, affiliate: null as any };
       });
       if (users.length) {
         const byCustomer = new Map<string, FirebaseFirestore.DocumentData>();
@@ -1201,6 +1201,7 @@ router.get("/users", requireAdmin, async (req: Request, res: Response) => {
         id: doc.id,
         email: d.email ?? "",
         name: d.name ?? "",
+        avatarUrl: d.avatarUrl ?? null,
         phone: d.phone ?? "",
         countryIso: d.countryIso ?? "",
         countryName: d.countryName ?? "",
@@ -1447,6 +1448,7 @@ router.get("/users/:id/profile", requireAdmin, async (req: Request, res: Respons
       user: {
         id,
         name: d.name ?? "",
+        avatarUrl: d.avatarUrl ?? null,
         email: d.email ?? "",
         phone: d.phone ?? d.phoneNumber ?? "",
         countryIso: d.countryIso ?? "",
