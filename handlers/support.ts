@@ -491,9 +491,10 @@ router.post("/admin/topup-claims/:id/decision", requireAdmin, async (req: Reques
       topupId: id, url: "/support?topup=" + encodeURIComponent(id),
       read: false, createdAt: now,
     }).catch((error) => console.warn("[support/topup-claim:notification]", error));
-    if (userData.email) {
+    const customerEmail = String(userData.email || claimData.customerEmail || "").trim();
+    if (customerEmail) {
       await sendAdminContactEmail({
-        to: String(userData.email), name: String(userData.name || claimData.customerName || "Client"),
+        to: customerEmail, name: String(userData.name || claimData.customerName || "Client"),
         subject: "Réponse à votre réclamation de dépôt — Texerra SMS",
         message: "Après vérification, votre réclamation concernant le dépôt " + id + " n’a pas pu être acceptée.\n\nMotif communiqué par notre équipe :\n" + note + "\n\nVous pouvez consulter votre dossier depuis votre espace Texerra.",
         dashboardUrl: "https://www.texerra.site/wallet",
