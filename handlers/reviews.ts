@@ -109,7 +109,7 @@ router.post("/", requireAuth, async (req: Request, res: Response) => {
         "Note : " + rating + "/5",
         "Commandes réussies vérifiées : " + completedOrders,
         "Avis : " + comment,
-      ].join("\\n"),
+      ].join("\n"),
       dashboardUrl: "https://www.texerra.site/admin/reviews",
     }).catch((error) => console.error("[reviews:admin-email]", error));
     res.status(old.exists ? 200 : 201).json({ ok: true, status: "pending", message: "Votre avis a été transmis à l’équipe pour vérification avant publication." });
@@ -161,8 +161,8 @@ router.patch("/admin/:id", requireAdmin, async (req: Request, res: Response) => 
     const approved = status === "approved";
     const subject = approved ? "Votre avis Texerra a été publié" : "Une réponse concernant votre avis Texerra";
     const message = approved
-      ? "Votre avis a été approuvé et est maintenant publié sur Texerra SMS." + (note ? "\\n\\nNote de l’équipe :\\n" + note : "")
-      : "Votre avis n’a pas été publié après modération.\\n\\nMotif communiqué par notre équipe :\\n" + note + "\\n\\nVous pouvez modifier votre avis depuis votre profil puis le soumettre à nouveau.";
+      ? "Votre avis a été approuvé et est maintenant publié sur Texerra SMS." + (note ? "\n\nNote de l’équipe :\n" + note : "")
+      : "Votre avis n’a pas été publié après modération.\n\nMotif communiqué par notre équipe :\n" + note + "\n\nVous pouvez modifier votre avis depuis votre profil puis le soumettre à nouveau.";
     const notificationRef = userRef.collection("notifications").doc("review-moderation-" + now.replace(/[^0-9]/g, ""));
     await notificationRef.set({
       id: notificationRef.id,
