@@ -1017,7 +1017,7 @@ function TopupHistoryItem({
           {date} · {time}
         </div>
 
-        {topup.status === "pending" && (
+        {(topup.status === "pending" || (topup.method === "africa_crypto" && topup.status === "failed")) && (
           <button
             onClick={handleVerify}
             disabled={checking}
@@ -1025,7 +1025,7 @@ function TopupHistoryItem({
             style={{ background: `linear-gradient(135deg, ${accentColor}, ${accentDark})` }}
           >
             {checking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-            {checking ? "Vérification…" : "Vérifier"}
+            {checking ? "Vérification…" : topup.status === "failed" ? "Vérifier à nouveau" : "Vérifier"}
           </button>
         )}
 

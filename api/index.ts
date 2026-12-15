@@ -72,7 +72,14 @@ app.use(
   })
 );
 
-app.use(express.json());
+app.use(express.json({
+  verify: (req, _res, buffer) => {
+    const requestPath = String((req as any).originalUrl || (req as any).url || "").split("?")[0];
+    if (requestPath.includes("/api/topups/ashtech/webhook")) {
+      (req as any).rawBody = Buffer.from(buffer);
+    }
+  },
+}));
 
 app.get("/", (_req: Request, res: Response) => {
   res.json({ ok: true, message: "API is running" });
