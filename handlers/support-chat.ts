@@ -440,6 +440,13 @@ router.post("/team", requireAuth, async (req: Request, res: Response) => {
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
       addedByUid: actor?.uid,
     }, { merge: true });
+    await sendAdminContactEmail({
+      to: email,
+      name: String(authUser.displayName || email.split("@")[0]),
+      subject: "Votre accès à l’équipe support Texerra est activé",
+      message: "L’administrateur principal vient de vous ajouter à l’équipe support Texerra. Connectez-vous avec ce compte puis ouvrez la messagerie du support pour consulter et traiter les conversations des utilisateurs.",
+      dashboardUrl: "https://www.texerra.site/admin/support-chat",
+    }).catch((error) => console.warn("[support-chat] staff welcome email failed:", error));
     return res.json({ success: true, action, email, displayName: authUser.displayName || email.split("@")[0] });
   } catch (error) {
     console.error("[support-chat/team:post]", error);
