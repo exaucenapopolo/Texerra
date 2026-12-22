@@ -1,4 +1,4 @@
-const BASE = "https://grizzlysms.com/stubs/handler_api.php";
+const BASE = "https://api.grizzlysms.com/stubs/handler_api.php";
 
 function key(): string {
   const k = process.env.GRIZZLYSMS_API_KEY;
@@ -341,42 +341,179 @@ export async function buyNumber(countryId: number, serviceCode: string): Promise
   };
 }
 
-/** Read activation status v2. Preserve the complete message and arrival time. */
-export async function checkOrder(orderId: number): Promise<{
+type GrizzlyOrderStatus = {
   status: "waiting" | "received" | "cancelled";
   code?: string;
   text?: string;
   dateTime?: string;
-}> {
-  const response = (await call({ action: "getStatusV2", id: orderId })).trim();
-  if (response === "STATUS_CANCEL" || response === "NO_ACTIVATION") return { status: "cancelled" };
-  if (response === "STATUS_WAIT_CODE" || response === "STATUS_WAIT_RETRY") return { status: "waiting" };
-  try {
-    const payload = JSON.parse(response) as Record<string, unknown>;
-    const status = String(payload.status ?? "").toUpperCase();
-    if (["STATUS_CANCEL", "CANCELLED", "CANCELED", "NO_ACTIVATION"].includes(status)) return { status: "cancelled" };
-    const sms = payload.sms && typeof payload.sms === "object" ? payload.sms as Record<string, unknown> : null;
-    if (sms) {
-      const code = String(sms.code ?? "").trim();
-      const message = String(sms.text ?? code).trim();
-      if (code) return { status: "received", code, text: message || code, ...(typeof sms.dateTime === "string" ? { dateTime: sms.dateTime } : {}) };
-    }
-    return { status: "waiting" };
-  } catch {
-    // Compatibility with legacy status strings returned by some activations.
-    if (response.startsWith("STATUS_OK:")) {
-      const code = response.slice("STATUS_OK:".length).trim();
-      return { status: "received", code, text: code };
-    }
+};
+
+function parseProviderStatusText(response: string): GrizzlyOrderStatus | null {
+  const value = response.trim();
+  if (!value) return null;
+
+  const normalized = value.toUpperCase();
+  if ([
+    "STATUS_CANCEL",
+    "STATUS_CANCELLED",
+    "STATUS_CANCELED",
+    "CANCELLED",
+    "CANCELED",
+    "STATUS_EXPIRED",
+    "EXPIRED",
+    "STATUS_REFUNDED",
+    "REFUNDED",
+    "RETURNED",
+    "NO_ACTIVATION",
+  ].includes(normalized)) {
+    return { status: "cancelled" };
+  }
+
+  const receivedPrefix = "STATUS_OK:";
+  if (normalized.startsWith(receivedPrefix)) {
+    const code = value.slice(receivedPrefix.length).trim();
+    if (code) return { status: "received", code, text: code };
+  }
+
+  // GrizzlySMS retourne parfois le dernier code dans STATUS_WAIT_RETRY:<code>.
+  // Ce code a déjà été livré : il ne faut surtout pas rembourser cette activation.
+  const retryPrefix = "STATUS_WAIT_RETRY:";
+  if (normalized.startsWith(retryPrefix)) {
+    const code = value.slice(retryPrefix.length).trim();
+    if (code) return { status: "received", code, text: code };
+  }
+
+  if ([
+    "STATUS_WAIT_CODE",
+    "STATUS_WAIT_RETRY",
+    "STATUS_WAIT_RESEND",
+  ].includes(normalized)) {
     return { status: "waiting" };
   }
+
+  const knownErrors = ["BAD_KEY", "BAD_ACTION", "ERROR_SQL", "SERVICE_UNAVAILABLE_REGION"];
+  if (
+    knownErrors.some((code) => normalized === code || normalized.startsWith(code + ":")) ||
+    normalized.startsWith("BAD_") ||
+    normalized.startsWith("ERROR_")
+  ) {
+    throw new Error("grizzly_status_error:" + value.slice(0, 160));
+  }
+
+  return null;
 }
 
-/** Cancel an order (refund) */
+function parseProviderStatusV2(response: string): GrizzlyOrderStatus {
+  const value = response.trim();
+  const textStatus = parseProviderStatusText(value);
+  if (textStatus && textStatus.status !== "waiting") return textStatus;
+
+  let payload: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("invalid_status_payload");
+    }
+    payload = parsed as Record<string, unknown>;
+  } catch {
+    if (textStatus) return textStatus;
+    throw new Error("grizzly_status_v2_unrecognized:" + value.slice(0, 160));
+  }
+
+  const errorValue = String(payload.error ?? "").trim();
+  if (errorValue) {
+    const errorStatus = parseProviderStatusText(errorValue);
+    if (errorStatus?.status === "cancelled") return errorStatus;
+    throw new Error("grizzly_status_v2_error:" + errorValue.slice(0, 160));
+  }
+
+  let explicitWaiting = textStatus?.status === "waiting";
+  let explicitCancellation: GrizzlyOrderStatus | null = null;
+  const activation = payload.activation && typeof payload.activation === "object"
+    ? payload.activation as Record<string, unknown>
+    : null;
+  const statusCandidates = [
+    payload.status,
+    payload.activationStatus,
+    payload.state,
+    activation?.status,
+  ];
+
+  for (const candidate of statusCandidates) {
+    if (candidate === undefined || candidate === null) continue;
+    const parsedStatus = parseProviderStatusText(String(candidate));
+    if (parsedStatus?.status === "cancelled") explicitCancellation = parsedStatus;
+    if (parsedStatus?.status === "waiting") explicitWaiting = true;
+  }
+
+  // V2 peut contenir un code SMS OU un code reçu par appel vocal.
+  // Un code réellement reçu prime sur un indicateur d'attente et interdit le remboursement.
+  const sms = payload.sms && typeof payload.sms === "object"
+    ? payload.sms as Record<string, unknown>
+    : null;
+  const call = payload.call && typeof payload.call === "object"
+    ? payload.call as Record<string, unknown>
+    : null;
+
+  for (const data of [sms, call]) {
+    if (!data) continue;
+    const code = String(data.code ?? "").trim();
+    if (!code) continue;
+    const message = String(data.text ?? code).trim();
+    const dateTime = typeof data.dateTime === "string" ? data.dateTime : undefined;
+    return {
+      status: "received",
+      code,
+      text: message || code,
+      ...(dateTime ? { dateTime } : {}),
+    };
+  }
+
+  const rootCode = String(payload.smsCode ?? payload.code ?? "").trim();
+  if (rootCode) {
+    const message = String(payload.smsText ?? payload.text ?? rootCode).trim();
+    const dateTime = typeof payload.dateTime === "string" ? payload.dateTime : undefined;
+    return {
+      status: "received",
+      code: rootCode,
+      text: message || rootCode,
+      ...(dateTime ? { dateTime } : {}),
+    };
+  }
+
+  if (explicitCancellation) return explicitCancellation;
+  return explicitWaiting ? { status: "waiting" } : { status: "waiting" };
+}
+
+/**
+ * Vérifie d'abord le statut textuel officiel de l'activation, puis lit V2
+ * pour récupérer le contenu complet d'un SMS ou d'un appel.
+ *
+ * Une réponse fournisseur inconnue/erreur n'est jamais convertie en "waiting" :
+ * elle remonte comme erreur et aucun remboursement ne peut être déclenché.
+ */
+export async function checkOrder(orderId: number): Promise<GrizzlyOrderStatus> {
+  const legacyResponse = (await call({ action: "getStatus", id: orderId })).trim();
+  const legacyStatus = parseProviderStatusText(legacyResponse);
+
+  if (legacyStatus?.status === "cancelled" || legacyStatus?.status === "received") {
+    return legacyStatus;
+  }
+
+  if (!legacyStatus) {
+    // Compatibilité si le fournisseur renvoie exceptionnellement un objet JSON
+    // sur l'ancien endpoint de statut.
+    if (legacyResponse.startsWith("{")) return parseProviderStatusV2(legacyResponse);
+    throw new Error("grizzly_status_unrecognized:" + legacyResponse.slice(0, 160));
+  }
+
+  const v2Response = (await call({ action: "getStatusV2", id: orderId })).trim();
+  return parseProviderStatusV2(v2Response);
+}
+
+/** Annule une activation ; seule la réponse positive ACCESS_CANCEL autorise le remboursement. */
 export async function cancelOrder(orderId: number): Promise<void> {
   const response = (await call({ action: "setStatus", id: orderId, status: 8 })).trim();
-  // ACCESS_CANCEL est la confirmation positive du fournisseur. Toute autre
-  // réponse (y compris BAD_STATUS / BAD_KEY) doit empêcher le remboursement.
   if (response !== "ACCESS_CANCEL") {
     throw new Error("grizzly_cancel_not_confirmed:" + response.slice(0, 120));
   }

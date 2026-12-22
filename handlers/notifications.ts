@@ -24,7 +24,28 @@ function isAuthorizedSchedule(req: Request): boolean {
 router.post("/scheduled/order-poll", async (req: Request, res: Response) => {
   if (!isAuthorizedSchedule(req)) { res.status(401).json({ error: "Unauthorized" }); return; }
 
-  const snapshot = await firestoreDb.collection("orders").where("status", "==", "active").limit(100).get();
+  // Parcours circulaire par lots : une limite fixe sans curseur laissait toujours
+  // les commandes situées après les 100 premières sans vérification automatique.
+  const ordersCollection = firestoreDb.collection("orders");
+  const orderPollStateRef = firestoreDb.collection("notification_jobs").doc("order-poll");
+  const orderPollState = await orderPollStateRef.get();
+  const cursorId = String(orderPollState.data()?.lastOrderId ?? "").trim();
+  const createActiveOrdersQuery = () => ordersCollection
+    .where("status", "==", "active")
+    .orderBy(FieldPath.documentId())
+    .limit(100);
+
+  let ordersQuery = createActiveOrdersQuery();
+  if (cursorId) ordersQuery = ordersQuery.startAfter(cursorId);
+  let snapshot = await ordersQuery.get();
+
+  // Si le curseur a atteint la fin des commandes actives, on repart du début.
+  if (snapshot.empty && cursorId) snapshot = await createActiveOrdersQuery().get();
+  if (snapshot.empty) {
+    await orderPollStateRef.set({ lastOrderId: null, updatedAt: new Date().toISOString() }, { merge: true });
+    res.json({ ok: true, checked: 0, completed: 0, expired: 0, errors: 0, scanned: 0 });
+    return;
+  }
   let checked = 0;
   let completed = 0;
   let expired = 0;
@@ -191,7 +212,13 @@ router.post("/scheduled/order-poll", async (req: Request, res: Response) => {
     }
   }
 
-  res.json({ ok: true, checked, completed, expired, errors });
+  const nextCursorId = snapshot.size === 100 ? snapshot.docs[snapshot.docs.length - 1].id : null;
+  await orderPollStateRef.set({
+    lastOrderId: nextCursorId,
+    updatedAt: new Date().toISOString(),
+  }, { merge: true });
+
+  res.json({ ok: true, checked, completed, expired, errors, scanned: snapshot.size });
 });
 
 function normalizeRetentionCountryIso(value: unknown): string {
