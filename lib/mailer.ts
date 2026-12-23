@@ -833,7 +833,7 @@ export async function sendPaymentAvailabilityEmail(opts: {
       '<p style="margin:0 0 7px;font-size:13px;font-weight:800;color:#9a3412;">Consultez les options disponibles</p>' +
       '<p style="margin:0;font-size:14px;line-height:1.75;color:#7c2d12;">La disponibilité des options peut évoluer. Ouvrez la page de recharge pour consulter les moyens actuellement accessibles dans votre pays.</p>' +
     "</div>",
-    p("Les soldes déjà crédités et les recharges déjà confirmées ne sont pas concernés par cette interruption."),
+    p("Les soldes déjà crédités et les recharges déjà confirmées ne sont pas affectés par cette mise à jour de disponibilité."),
     p("<strong>Vous avez été débité sans recevoir votre crédit ?</strong> Évitez de lancer immédiatement une deuxième recharge. Contactez notre équipe avec la référence de paiement et le reçu de transaction afin que nous puissions vérifier l'opération."),
     p("Les informations de disponibilité sont actualisées sur Texerra. Consultez la page de recharge pour vérifier les options accessibles avant de démarrer une opération."),
     p('Notre assistance reste disponible par e-mail à <a href="mailto:support@texerra.site" style="color:#b94e0c;font-weight:700;">support@texerra.site</a> ou sur WhatsApp au <strong>+1 (242) 454-2961</strong>.'),
