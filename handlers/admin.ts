@@ -2787,18 +2787,21 @@ router.post("/payment-availability/preview", requireAdmin, async (req: Request, 
       res.status(400).json({ error: "Aucun changement de disponibilité valide à notifier." });
       return;
     }
-    const countryCodes = [...new Set([
-      ...(Array.isArray(req.body?.countryCodes) ? req.body.countryCodes : []),
+    const rawCountryCodes: unknown[] = Array.isArray(req.body?.countryCodes) ? req.body.countryCodes : [];
+    const countryCodes: string[] = [...new Set<string>([
+      ...rawCountryCodes,
       ...affectedItems.map(item => item.countryCode || ""),
-    ].map((value: unknown) => String(value ?? "").trim().toUpperCase()).filter(value => /^[A-Z]{2}$/.test(value)))];
+    ].map(value => String(value ?? "").trim().toUpperCase()).filter(value => /^[A-Z]{2}$/.test(value)))];
     const hasCountryWideChange = affectedItems.some(item => Boolean(item.countryCode) && !item.methodKey);
-    const methodKeys = hasCountryWideChange ? [] : [...new Set([
-      ...(Array.isArray(req.body?.methodKeys) ? req.body.methodKeys : []),
+    const rawMethodKeys: unknown[] = Array.isArray(req.body?.methodKeys) ? req.body.methodKeys : [];
+    const methodKeys: string[] = hasCountryWideChange ? [] : [...new Set<string>([
+      ...rawMethodKeys,
       ...affectedItems.map(item => item.methodKey || ""),
-    ].map((value: unknown) => String(value ?? "").trim().toLowerCase()).filter(Boolean))];
-    const excludeUserIds = Array.isArray(req.body?.excludeUserIds)
-      ? [...new Set(req.body.excludeUserIds.map((value: unknown) => String(value ?? "").trim()).filter(Boolean))].slice(0, 1000)
-      : [];
+    ].map(value => String(value ?? "").trim().toLowerCase()).filter(value => Boolean(value)))];
+    const rawExcludeUserIds: unknown[] = Array.isArray(req.body?.excludeUserIds) ? req.body.excludeUserIds : [];
+    const excludeUserIds: string[] = [...new Set<string>(
+      rawExcludeUserIds.map(value => String(value ?? "").trim()).filter(value => Boolean(value))
+    )].slice(0, 1000);
 
     const result = await findActivePaymentAvailabilityRecipients({ providerKey, countryCodes, methodKeys, excludeUserIds });
     const dateKey = notificationDateKey();
