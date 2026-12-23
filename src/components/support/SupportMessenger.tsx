@@ -75,13 +75,14 @@ export function SupportMessenger({ adminMode = false }: { adminMode?: boolean })
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [newConversation, setNewConversation] = useState(false);
-  const [staffMode, setStaffMode] = useState(false);
+  const [staffMode, setStaffMode] = useState(() => String(user?.email ?? "").trim().toLowerCase() === "exaucenapopolo2@gmail.com");
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [canManageTeam, setCanManageTeam] = useState(false);
   const [teamEmail, setTeamEmail] = useState("");
   const [teamFeedback, setTeamFeedback] = useState("");
   const [teamBusy, setTeamBusy] = useState(false);
   const [adminFilter, setAdminFilter] = useState<"open" | "all">("open");
+  const isStaffView = adminMode || staffMode;
 
   const api = useCallback(async (path: string, method = "GET", body?: unknown) => {
     if (!user) throw new Error("Connectez-vous pour utiliser le support.");
@@ -101,20 +102,22 @@ export function SupportMessenger({ adminMode = false }: { adminMode?: boolean })
     if (!quiet) setLoadingList(true);
     try {
       const result = await api("/conversations");
-      setStaffMode(result.adminMode === true);
-      if (adminMode && result.adminMode !== true) {
+      const isStaffResult = result.adminMode === true;
+      setStaffMode(isStaffResult);
+      if (adminMode && !isStaffResult) {
         setError("Cet espace est réservé aux membres autorisés de l’équipe support.");
         setConversations([]);
         return;
       }
+      if (isStaffResult) setNewConversation(false);
       let next = (result.conversations || []) as Conversation[];
-      if (adminMode && adminFilter === "open") next = next.filter((item) => item.status !== "closed");
+      if (isStaffResult && adminFilter === "open") next = next.filter((item) => item.status !== "closed");
       setConversations(next);
       setSelectedId((current) => {
         const requested = new URLSearchParams(window.location.search).get("conversation") || "";
         if (requested && next.some((item) => item.id === requested)) return requested;
         if (current && next.some((item) => item.id === current)) return current;
-        return adminMode ? (next[0]?.id || "") : (next[0]?.id || "");
+        return next[0]?.id || "";
       });
       setError("");
     } catch (loadError) {
@@ -162,12 +165,12 @@ export function SupportMessenger({ adminMode = false }: { adminMode?: boolean })
   }, [loadMessages, selectedId]);
 
   useEffect(() => {
-    if (!adminMode || !staffMode) return;
+    if (!isStaffView) return;
     void api("/team").then((result) => {
       setTeamMembers((result.members || []) as TeamMember[]);
       setCanManageTeam(true);
     }).catch(() => setCanManageTeam(false));
-  }, [adminMode, api, staffMode]);
+  }, [api, isStaffView]);
 
   const chooseConversation = (id: string) => {
     setSelectedId(id);
@@ -226,7 +229,7 @@ export function SupportMessenger({ adminMode = false }: { adminMode?: boolean })
       }
       const result = await api("/messages", "POST", {
         ...(selectedId ? { conversationId: selectedId } : {}),
-        ...(!selectedId && !adminMode ? { agentId } : {}),
+        ...(!selectedId && !isStaffView ? { agentId } : {}),
         text: text.trim(), attachments,
       });
       const conversation = result.conversation as Conversation;
@@ -252,7 +255,7 @@ export function SupportMessenger({ adminMode = false }: { adminMode?: boolean })
   };
 
   const changeWallpaper = async (value: string) => {
-    if (!selectedId || adminMode) return;
+    if (!selectedId || isStaffView) return;
     setWallpaper(value);
     try {
       await api("/wallpaper", "POST", { conversationId: selectedId, wallpaper: value });
@@ -261,7 +264,7 @@ export function SupportMessenger({ adminMode = false }: { adminMode?: boolean })
     }
   };
   const assignAgent = async (value: string) => {
-    if (!selectedId || !adminMode) return;
+    if (!selectedId || !isStaffView) return;
     try {
       const result = await api("/assign", "POST", { conversationId: selectedId, agentId: value });
       const updated = result.conversation as Conversation;
@@ -323,30 +326,30 @@ export function SupportMessenger({ adminMode = false }: { adminMode?: boolean })
       <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[#e8e1d8] bg-white px-4 py-3 pt-[max(.75rem,env(safe-area-inset-top))]">
         <div className="flex min-w-0 items-center gap-3">
           <Link href={adminMode ? "/admin" : "/dashboard"} aria-label="Retour" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#e8e1d8] text-slate-600"><ArrowLeft className="h-5 w-5"/></Link>
-          <div className="min-w-0"><p className="text-[10px] font-extrabold uppercase tracking-[.16em] text-[#b95634]">TEXERRA SMS · SUPPORT</p><h1 className="truncate text-lg font-black">{adminMode ? "Messagerie du support" : "Service client"}</h1></div>
+          <div className="min-w-0"><p className="text-[10px] font-extrabold uppercase tracking-[.16em] text-[#b95634]">TEXERRA SMS · SUPPORT</p><h1 className="truncate text-lg font-black">{isStaffView ? "Messagerie du support" : "Service client"}</h1></div>
         </div>
-        {!adminMode && <button type="button" onClick={startNewConversation} className="inline-flex h-10 shrink-0 items-center gap-2 rounded-full bg-[#b95634] px-4 text-xs font-bold text-white"><Plus className="h-4 w-4"/> Nouveau</button>}
-        {adminMode && <button type="button" onClick={() => void loadConversations()} className="flex h-10 w-10 items-center justify-center rounded-full border text-slate-600" aria-label="Actualiser"><RefreshCw className="h-4 w-4"/></button>}
+        {!isStaffView && !loadingList && <button type="button" onClick={startNewConversation} className="inline-flex h-10 shrink-0 items-center gap-2 rounded-full bg-[#b95634] px-4 text-xs font-bold text-white"><Plus className="h-4 w-4"/> Nouveau</button>}
+        {isStaffView && <button type="button" onClick={() => void loadConversations()} className="flex h-10 w-10 items-center justify-center rounded-full border text-slate-600" aria-label="Actualiser"><RefreshCw className="h-4 w-4"/></button>}
       </header>
 
       <div className="mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 flex-col gap-3 p-2 sm:p-4 lg:flex-row">
         <aside className={(showThread ? "hidden lg:flex" : "flex") + " min-h-0 w-full shrink-0 flex-col overflow-hidden rounded-2xl border border-[#e8e1d8] bg-white lg:w-[340px]"}>
           <div className="border-b border-[#eee9e2] p-4">
-            <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-extrabold">{adminMode ? "Demandes reçues" : "Tes conversations"}</h2><span className="rounded-full bg-[#f8eee8] px-2.5 py-1 text-[10px] font-bold text-[#9c4a2c]">{conversations.length}</span></div>
-            <p className="mt-1 text-[11px] leading-5 text-slate-500">{adminMode ? "Répondez aux utilisateurs et suivez les échanges." : "Retrouve tes échanges avec notre équipe."}</p>
-            {adminMode && <div className="mt-3 flex rounded-xl bg-[#f6f4ef] p-1"><button type="button" onClick={() => setAdminFilter("open")} className={"flex-1 rounded-lg px-3 py-2 text-xs font-bold " + (adminFilter === "open" ? "bg-white text-[#a74c2d] shadow-sm" : "text-slate-500")}>Ouvertes</button><button type="button" onClick={() => setAdminFilter("all")} className={"flex-1 rounded-lg px-3 py-2 text-xs font-bold " + (adminFilter === "all" ? "bg-white text-[#a74c2d] shadow-sm" : "text-slate-500")}>Toutes</button></div>}
+            <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-extrabold">{isStaffView ? "Demandes reçues" : "Tes conversations"}</h2><span className="rounded-full bg-[#f8eee8] px-2.5 py-1 text-[10px] font-bold text-[#9c4a2c]">{conversations.length}</span></div>
+            <p className="mt-1 text-[11px] leading-5 text-slate-500">{isStaffView ? "Répondez aux utilisateurs et suivez les échanges." : "Retrouve tes échanges avec notre équipe."}</p>
+            {isStaffView && <div className="mt-3 flex rounded-xl bg-[#f6f4ef] p-1"><button type="button" onClick={() => setAdminFilter("open")} className={"flex-1 rounded-lg px-3 py-2 text-xs font-bold " + (adminFilter === "open" ? "bg-white text-[#a74c2d] shadow-sm" : "text-slate-500")}>Ouvertes</button><button type="button" onClick={() => setAdminFilter("all")} className={"flex-1 rounded-lg px-3 py-2 text-xs font-bold " + (adminFilter === "all" ? "bg-white text-[#a74c2d] shadow-sm" : "text-slate-500")}>Toutes</button></div>}
           </div>
           <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
             {loadingList ? <div className="grid h-32 place-items-center text-slate-400"><Loader2 className="h-5 w-5 animate-spin"/></div> : conversations.map((item) => {
               const agent = SUPPORT_AGENTS.find((entry) => entry.id === item.agentId) || SUPPORT_AGENTS[0];
-              const title = adminMode ? item.userName : (item.agentName || agent.name);
-              const photo = adminMode ? item.userPhotoURL : (item.agentAvatar || agent.avatar);
+              const title = isStaffView ? item.userName : (item.agentName || agent.name);
+              const photo = isStaffView ? item.userPhotoURL : (item.agentAvatar || agent.avatar);
               return <button type="button" key={item.id} onClick={() => chooseConversation(item.id)} className={"flex w-full items-center gap-3 rounded-2xl p-3 text-left transition-colors " + (selectedId === item.id ? "bg-[#fff2ea]" : "hover:bg-[#faf8f4]")}>
-                <span className="relative"><Avatar src={photo} name={title}/>{(adminMode ? item.unreadForSupport : item.unreadForUser) && <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-white bg-[#c45d36]"/>}</span>
-                <span className="min-w-0 flex-1"><span className="flex items-center justify-between gap-2"><strong className="truncate text-sm">{title}</strong><time className="shrink-0 text-[9px] text-slate-400">{dateLabel(item.updatedAt)}</time></span><span className="mt-1 block truncate text-xs text-slate-500">{item.lastMessagePreview || "Écris ton premier message"}</span><span className="mt-1 block text-[10px] text-slate-400">{item.status === "closed" ? "Clôturée" : "Ouverte"}{adminMode ? " · " + (item.agentName || agent.name) : ""}</span></span>
+                <span className="relative"><Avatar src={photo} name={title}/>{(isStaffView ? item.unreadForSupport : item.unreadForUser) && <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-white bg-[#c45d36]"/>}</span>
+                <span className="min-w-0 flex-1"><span className="flex items-center justify-between gap-2"><strong className="truncate text-sm">{title}</strong><time className="shrink-0 text-[9px] text-slate-400">{dateLabel(item.updatedAt)}</time></span><span className="mt-1 block truncate text-xs text-slate-500">{item.lastMessagePreview || "Écris ton premier message"}</span><span className="mt-1 block text-[10px] text-slate-400">{item.status === "closed" ? "Clôturée" : "Ouverte"}{isStaffView ? " · " + (item.agentName || agent.name) : ""}</span></span>
               </button>;
             })}
-            {!loadingList && !conversations.length && <div className="flex h-full min-h-[220px] flex-col items-center justify-center px-6 text-center"><MessageCircle className="h-9 w-9 text-[#d5a18b]"/><p className="mt-3 text-sm font-bold">Aucune conversation</p><p className="mt-1 text-xs leading-5 text-slate-500">{adminMode ? "Les nouvelles demandes apparaîtront ici." : "Démarre une conversation pour obtenir de l’aide."}</p>{!adminMode && <button type="button" onClick={startNewConversation} className="mt-4 rounded-full bg-[#b95634] px-4 py-2.5 text-xs font-bold text-white">Écrire au support</button>}</div>}
+            {!loadingList && !conversations.length && <div className="flex h-full min-h-[220px] flex-col items-center justify-center px-6 text-center"><MessageCircle className="h-9 w-9 text-[#d5a18b]"/><p className="mt-3 text-sm font-bold">Aucune conversation</p><p className="mt-1 text-xs leading-5 text-slate-500">{isStaffView ? "Les nouvelles demandes apparaîtront ici." : "Démarre une conversation pour obtenir de l’aide."}</p>{!isStaffView && !loadingList && <button type="button" onClick={startNewConversation} className="mt-4 rounded-full bg-[#b95634] px-4 py-2.5 text-xs font-bold text-white">Écrire au support</button>}</div>}
           </div>
         </aside>
 
@@ -355,27 +358,28 @@ export function SupportMessenger({ adminMode = false }: { adminMode?: boolean })
             <>
               <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-[#eee9e2] px-3 py-3 sm:px-4">
                 <button type="button" onClick={backToList} className="flex h-9 w-9 items-center justify-center rounded-full border text-slate-500 lg:hidden" aria-label="Retour à la liste"><ArrowLeft className="h-4 w-4"/></button>
-                <Avatar src={adminMode ? selected?.userPhotoURL : activeAgent.avatar} name={adminMode ? (selected?.userName || "Client") : activeAgent.name}/>
-                <div className="min-w-0 flex-1"><h2 className="truncate text-sm font-extrabold">{adminMode ? (selected?.userName || "Client") : (selected?.agentName || activeAgent.name)}</h2><p className="truncate text-[11px] text-slate-500">{adminMode ? (selected?.userEmail || "Utilisateur Texerra") : activeAgent.role}</p></div>
-                {!adminMode && selectedId && <div className="relative"><select aria-label="Fond de discussion" value={wallpaper} onChange={(event) => void changeWallpaper(event.target.value)} className="h-9 max-w-[125px] rounded-xl border border-[#e8e1d8] bg-white pl-2 pr-1 text-[10px] font-semibold"><option value="savings">Fond épargne</option><option value="wallet">Fond portefeuille</option><option value="growth">Fond objectifs</option></select><Palette className="pointer-events-none absolute right-2 top-2.5 h-3.5 w-3.5 text-slate-500"/></div>}
-                {adminMode && selected && <><select aria-label="Conseiller attribué" value={selected.agentId} onChange={(event) => void assignAgent(event.target.value)} className="h-9 max-w-[130px] rounded-xl border border-[#e8e1d8] bg-white px-2 text-[10px] font-semibold">{SUPPORT_AGENTS.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select><button type="button" onClick={() => void changeStatus()} className="h-9 rounded-xl border border-[#e8e1d8] px-3 text-[10px] font-bold text-slate-600">{selected.status === "closed" ? "Rouvrir" : "Clôturer"}</button></>}
+                <Avatar src={isStaffView ? selected?.userPhotoURL : activeAgent.avatar} name={isStaffView ? (selected?.userName || "Client") : activeAgent.name}/>
+                <div className="min-w-0 flex-1"><h2 className="truncate text-sm font-extrabold">{isStaffView ? (selected?.userName || "Client") : (selected?.agentName || activeAgent.name)}</h2><p className="truncate text-[11px] text-slate-500">{isStaffView ? (selected?.userEmail || "Utilisateur Texerra") : activeAgent.role}</p></div>
+                {!isStaffView && selectedId && <div className="relative"><select aria-label="Fond de discussion" value={wallpaper} onChange={(event) => void changeWallpaper(event.target.value)} className="h-9 max-w-[125px] rounded-xl border border-[#e8e1d8] bg-white pl-2 pr-1 text-[10px] font-semibold"><option value="savings">Fond épargne</option><option value="wallet">Fond portefeuille</option><option value="growth">Fond objectifs</option></select><Palette className="pointer-events-none absolute right-2 top-2.5 h-3.5 w-3.5 text-slate-500"/></div>}
+                {isStaffView && selected && <><select aria-label="Conseiller attribué" value={selected.agentId} onChange={(event) => void assignAgent(event.target.value)} className="h-9 max-w-[130px] rounded-xl border border-[#e8e1d8] bg-white px-2 text-[10px] font-semibold">{SUPPORT_AGENTS.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select><button type="button" onClick={() => void changeStatus()} className="h-9 rounded-xl border border-[#e8e1d8] px-3 text-[10px] font-bold text-slate-600">{selected.status === "closed" ? "Rouvrir" : "Clôturer"}</button></>}
               </div>
-              {!adminMode && newConversation && <div className="flex shrink-0 items-center gap-3 border-b border-[#eee9e2] bg-[#fffaf7] px-4 py-3"><span className="text-[11px] font-bold text-slate-600">Choisir un conseiller</span><div className="flex min-w-0 flex-1 gap-2 overflow-x-auto">{SUPPORT_AGENTS.map((agent) => <button key={agent.id} type="button" onClick={() => setAgentId(agent.id)} className={"flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-bold " + (agentId === agent.id ? "border-[#b95634] bg-[#fff0e7] text-[#a64e2d]" : "border-[#e8e1d8] bg-white text-slate-600")}><Avatar src={agent.avatar} name={agent.name} size="h-6 w-6"/>{agent.name}</button>)}</div></div>}
-              {adminMode && selected?.status === "closed" && <div className="bg-slate-50 px-4 py-2 text-center text-[11px] text-slate-500">Cette conversation est clôturée. Vous pouvez la rouvrir pour répondre.</div>}
+              {!isStaffView && newConversation && <div className="flex shrink-0 items-center gap-3 border-b border-[#eee9e2] bg-[#fffaf7] px-4 py-3"><span className="text-[11px] font-bold text-slate-600">Choisir un conseiller</span><div className="flex min-w-0 flex-1 gap-2 overflow-x-auto">{SUPPORT_AGENTS.map((agent) => <button key={agent.id} type="button" onClick={() => setAgentId(agent.id)} className={"flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-bold " + (agentId === agent.id ? "border-[#b95634] bg-[#fff0e7] text-[#a64e2d]" : "border-[#e8e1d8] bg-white text-slate-600")}><Avatar src={agent.avatar} name={agent.name} size="h-6 w-6"/>{agent.name}</button>)}</div></div>}
+              {isStaffView && selected?.status === "closed" && <div className="bg-slate-50 px-4 py-2 text-center text-[11px] text-slate-500">Cette conversation est clôturée. Vous pouvez la rouvrir pour répondre.</div>}
               <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5" style={wallpaperStyle}>
                 {loadingMessages ? <div className="grid h-full place-items-center text-slate-400"><Loader2 className="h-5 w-5 animate-spin"/></div> : (
                   <div className="mx-auto flex min-h-full max-w-3xl flex-col justify-end gap-3">
                     {messages.map((message) => {
-                      const own = adminMode ? message.senderRole === "support" : message.senderRole === "user";
+                      const own = isStaffView ? message.senderRole === "support" : message.senderRole === "user";
+                      const senderAvatar = message.senderPhotoURL || (message.senderRole === "support" ? activeAgent.avatar : selected?.userPhotoURL || undefined);
                       return <div key={message.id} className={"flex items-end gap-2 " + (own ? "justify-end" : "justify-start")}>
-                        {!own && <Avatar src={adminMode ? message.senderPhotoURL : activeAgent.avatar} name={message.senderName || "Support"} size="h-7 w-7"/>}
+                        {!own && <Avatar src={senderAvatar} name={message.senderName || "Support"} size="h-7 w-7"/>}
                         <div className={"max-w-[88%] rounded-2xl px-3.5 py-2.5 shadow-sm sm:max-w-[76%] " + (own ? "rounded-br-md bg-[#fbe7dc] text-[#33271f]" : "rounded-bl-md border border-white/70 bg-white/95 text-[#29231f]")}>
                           <div className="mb-1 flex items-center gap-3 text-[9px] font-bold text-slate-500"><span>{message.senderName || (own ? "Vous" : "Support")}</span><time>{dateLabel(message.createdAt)}</time></div>
                           {message.text && <p className="whitespace-pre-wrap break-words text-[13px] leading-6">{message.text}</p>}
                           {message.attachments?.length ? <div className="mt-2 grid grid-cols-2 gap-2">{message.attachments.map((file) => <a key={file.url} href={file.url} target="_blank" rel="noreferrer" className="overflow-hidden rounded-xl border border-black/5 bg-white"><img src={file.url} alt={file.name} loading="lazy" className="max-h-48 w-full object-cover"/><span className="block truncate px-2 py-1 text-[9px] text-slate-500">{file.name}</span></a>)}</div> : null}
                           {own && <div className="mt-1 flex items-center justify-end gap-1 text-[9px] text-slate-500">{message.readAt ? "Lu" : "Envoyé"} <CheckCheck className="h-3 w-3"/></div>}
                         </div>
-                        {own && <Avatar src={user.photoURL || undefined} name={user.displayName || "Vous"} size="h-7 w-7"/>}
+                        {own && <Avatar src={senderAvatar} name={message.senderName || (isStaffView ? "Support" : user.displayName || "Vous")} size="h-7 w-7"/>}
                       </div>;
                     })}
                     {!messages.length && <div className="mx-auto my-auto max-w-sm rounded-2xl border border-white/70 bg-white/90 p-5 text-center shadow-sm"><MessageCircle className="mx-auto h-7 w-7 text-[#b95634]"/><p className="mt-3 text-sm font-bold">Votre équipe Texerra est à votre écoute</p><p className="mt-1 text-xs leading-5 text-slate-500">Décrivez votre besoin ou joignez une capture d’écran. Votre adresse e-mail sera associée automatiquement à la conversation.</p></div>}
@@ -396,14 +400,14 @@ export function SupportMessenger({ adminMode = false }: { adminMode?: boolean })
             </>
           ) : (
             <div className="flex min-h-[320px] flex-1 flex-col items-center justify-center p-8 text-center">
-              <LifeBuoy className="h-10 w-10 text-[#d4a18b]"/><h2 className="mt-4 text-base font-bold">{adminMode ? "Sélectionnez une conversation" : "Parlons de votre besoin"}</h2><p className="mt-2 max-w-sm text-xs leading-5 text-slate-500">{adminMode ? "Choisissez un utilisateur dans la liste pour lire et traiter sa demande." : "Notre équipe peut vous aider pour une commande, un numéro, un SMS, un dépôt ou toute autre question sur Texerra."}</p>
-              {!adminMode && <button type="button" onClick={startNewConversation} className="mt-5 inline-flex items-center gap-2 rounded-full bg-[#b95634] px-5 py-3 text-xs font-bold text-white"><MessageCircle className="h-4 w-4"/> Contacter le support</button>}
+              <LifeBuoy className="h-10 w-10 text-[#d4a18b]"/><h2 className="mt-4 text-base font-bold">{isStaffView ? "Sélectionnez une conversation" : "Parlons de votre besoin"}</h2><p className="mt-2 max-w-sm text-xs leading-5 text-slate-500">{isStaffView ? "Choisissez un utilisateur dans la liste pour lire et traiter sa demande." : "Notre équipe peut vous aider pour une commande, un numéro, un SMS, un dépôt ou toute autre question sur Texerra."}</p>
+              {!isStaffView && <button type="button" onClick={startNewConversation} className="mt-5 inline-flex items-center gap-2 rounded-full bg-[#b95634] px-5 py-3 text-xs font-bold text-white"><MessageCircle className="h-4 w-4"/> Contacter le support</button>}
             </div>
           )}
         </section>
       </div>
 
-      {adminMode && canManageTeam && <section className="mx-auto mb-3 w-full max-w-[1500px] shrink-0 px-2 sm:px-4">
+      {isStaffView && canManageTeam && <section className="mx-auto mb-3 w-full max-w-[1500px] shrink-0 px-2 sm:px-4">
         <div className="rounded-2xl border border-[#e8e1d8] bg-white p-3 sm:p-4">
           <div className="mb-3 flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-[#b95634]"/><h2 className="text-xs font-extrabold">Gestion de l’équipe support</h2></div>
           <form onSubmit={(event) => { event.preventDefault(); void manageTeam("add", teamEmail.trim()); }} className="flex flex-wrap gap-2">

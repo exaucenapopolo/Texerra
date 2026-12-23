@@ -1001,7 +1001,7 @@ function AppRoutes() {
           </Route>
         </Switch>
       </TooltipProvider>
-      {user && !location.startsWith("/support") && !location.startsWith("/admin") && location !== "/sign-in" && location !== "/sign-up" && (
+      {user && !location.startsWith("/support") && location !== "/admin/support-chat" && location !== "/sign-in" && location !== "/sign-up" && (
         <Link href="/support" aria-label="Contacter le support Texerra" title="Contacter le support" className="app-messenger-fab">
           <MessageCircle className="h-6 w-6" />
         </Link>
