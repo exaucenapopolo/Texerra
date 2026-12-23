@@ -826,25 +826,25 @@ export async function sendPaymentAvailabilityEmail(opts: {
 
   const body = [
     h1("Une information importante pour votre recharge" + (first ? ", " + first : "")),
-    p("Nous vous informons qu'une interruption temporaire touche certains moyens de paiement. Les éléments concernés sont précisément indiqués ci-dessous."),
+    p("Nous vous informons qu'une mise à jour vient d'être effectuée sur la disponibilité de certains moyens de paiement. Les éléments concernés et leur nouvel état sont précisément indiqués ci-dessous."),
     affectedList,
     p(safeMessage),
     '<div style="margin:18px 0;padding:15px 17px;border:1px solid #fed7aa;background:#fff7ed;border-radius:10px;">' +
-      '<p style="margin:0 0 7px;font-size:13px;font-weight:800;color:#9a3412;">Vous pouvez continuer à recharger votre solde</p>' +
-      '<p style="margin:0;font-size:14px;line-height:1.75;color:#7c2d12;">Consultez la page de recharge et choisissez un autre moyen affiché comme disponible. La limitation décrite dans ce message ne désactive pas les autres options de paiement.</p>' +
+      '<p style="margin:0 0 7px;font-size:13px;font-weight:800;color:#9a3412;">Consultez les options disponibles</p>' +
+      '<p style="margin:0;font-size:14px;line-height:1.75;color:#7c2d12;">La disponibilité des options peut évoluer. Ouvrez la page de recharge pour consulter les moyens actuellement accessibles dans votre pays.</p>' +
     "</div>",
     p("Les soldes déjà crédités et les recharges déjà confirmées ne sont pas concernés par cette interruption."),
     p("<strong>Vous avez été débité sans recevoir votre crédit ?</strong> Évitez de lancer immédiatement une deuxième recharge. Contactez notre équipe avec la référence de paiement et le reçu de transaction afin que nous puissions vérifier l'opération."),
-    p("Nos équipes suivent la situation et mettront à jour les disponibilités dès le rétablissement du moyen concerné. Nous vous prions de nous excuser pour la gêne occasionnée et vous remercions pour votre patience."),
+    p("Les informations de disponibilité sont actualisées sur Texerra. Consultez la page de recharge pour vérifier les options accessibles avant de démarrer une opération."),
     p('Notre assistance reste disponible par e-mail à <a href="mailto:support@texerra.site" style="color:#b94e0c;font-weight:700;">support@texerra.site</a> ou sur WhatsApp au <strong>+1 (242) 454-2961</strong>.'),
     '<div style="margin-top:8px;">' + btn("Voir les moyens de recharge disponibles →", SITE_URL + "/wallet") + "</div>",
   ].filter(Boolean).join("\n");
 
   const plainText = "Bonjour " + (opts.name || "") + ",\n\n"
-    + "Une interruption temporaire touche certains moyens de paiement.\n\n"
-    + (publicItems.length ? "Éléments concernés :\n- " + publicItems.join("\n- ") + "\n\n" : "")
+    + "Une mise à jour vient d'être effectuée sur la disponibilité de certains moyens de paiement.\n\n"
+    + (publicItems.length ? "Éléments concernés et nouvel état :\n- " + publicItems.join("\n- ") + "\n\n" : "")
     + publicMessage + "\n\n"
-    + "Vous pouvez consulter la page " + SITE_URL + "/wallet et choisir un autre moyen affiché comme disponible. Les autres options ne sont pas désactivées.\n\n"
+    + "Consultez la page " + SITE_URL + "/wallet pour vérifier les moyens actuellement accessibles dans votre pays avant de démarrer une recharge.\n\n"
     + "Les soldes déjà crédités et les recharges déjà confirmées ne sont pas concernés.\n\n"
     + "Si vous avez été débité sans recevoir votre crédit, ne relancez pas immédiatement une deuxième opération. Contactez-nous avec la référence et le reçu de paiement.\n\n"
     + "Assistance : support@texerra.site · WhatsApp : +1 (242) 454-2961\n"

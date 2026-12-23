@@ -88,12 +88,27 @@ async function processCampaignEmails(jobRef: DocumentReference, job: Record<stri
   if (job.emailCompleted === true) return { completed: true, reserved: 0, quotaBlocked: false };
 
   const candidates = Array.isArray(job.emailCandidates) ? job.emailCandidates.map(String) : [];
+  const approvedRecipients = new Map<string, { email: string; name: string }>();
+  for (const entry of (Array.isArray(job.emailRecipientDetails) ? job.emailRecipientDetails : [])) {
+    const userId = String(entry?.userId ?? "").trim();
+    const email = String(entry?.email ?? "").trim();
+    if (userId && VALID_EMAIL.test(email)) {
+      approvedRecipients.set(userId, { email, name: String(entry?.name ?? "").trim() });
+    }
+  }
   let cursor = Math.max(0, Number(job.emailCursor ?? 0));
   let reservedCount = Math.max(0, Number(job.emailReservedCount ?? 0));
   let quotaBlocked = false;
   let prepared = 0;
   const dateKey = notificationDateKey();
-  const affectedItems = Array.isArray(job.affectedItems) ? job.affectedItems.map(String) : [];
+  const affectedItems = Array.isArray(job.affectedItems)
+    ? job.affectedItems.map((entry: any) => {
+        if (typeof entry === "string") return entry;
+        const label = String(entry?.label ?? "").trim();
+        if (!label) return "";
+        return label + (entry?.enabled === true ? " — désormais disponible" : " — temporairement indisponible");
+      }).filter(Boolean)
+    : [];
   const message = String(job.message ?? "");
   const subject = String(job.title ?? "Information importante sur vos moyens de paiement");
 
@@ -105,8 +120,9 @@ async function processCampaignEmails(jobRef: DocumentReference, job: Record<stri
     if (!userSnap.exists) continue;
 
     const user = userSnap.data() || {};
-    const email = String(user.email ?? "").trim();
-    if (!VALID_EMAIL.test(email)) continue;
+    const approved = approvedRecipients.get(userId);
+    const email = String(approved?.email ?? "").trim();
+    if (!approved || !VALID_EMAIL.test(email)) continue;
 
     const reservation = await reserveNotificationMailSlot(userId, dateKey, "payment_availability");
     if (reservation.reason === "quota_exhausted") {
@@ -117,7 +133,7 @@ async function processCampaignEmails(jobRef: DocumentReference, job: Record<stri
     if (!reservation.reserved) continue;
 
     reservedCount += 1;
-    outgoing.push({ userId, email, name: String(user.name ?? "") });
+    outgoing.push({ userId, email, name: approved.name || String(user.name ?? "") });
     // Checkpoint avant l'appel au fournisseur : une relance ne renverra pas
     // un deuxième mail au même compte si le processus est interrompu.
     await jobRef.set({ emailCursor: cursor, emailReservedCount: reservedCount }, { merge: true });

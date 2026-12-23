@@ -4,7 +4,12 @@ import { requireAdmin } from "../lib/requireAuth.js";
 import { FieldPath, FieldValue, Timestamp } from "firebase-admin/firestore";
 import { sendAdminContactEmail } from "../lib/mailer.js";
 import { sendUserPush } from "../lib/push-notifications.js";
-import { recordUserCommunication } from "../lib/user-communication-history.js";
+import { notificationDateKey, recordUserCommunication } from "../lib/user-communication-history.js";
+import {
+  DAILY_CAMPAIGN_EMAIL_LIMIT,
+  DAILY_NOTIFICATION_EMAIL_LIMIT,
+  DAILY_PAYMENT_AVAILABILITY_EMAIL_LIMIT,
+} from "../lib/notification-mail-quota.js";
 import { GRIZZLY_COUNTRIES } from "../lib/grizzlysms.js";
 import { getPaymentProviderCatalogsForAdmin } from "./topups.js";
 
@@ -2617,12 +2622,6 @@ const ADMIN_PAYMENT_METHODS = {
 } as const;
 
 
-const ADMIN_PAYMENT_PUBLIC_LABELS: Record<keyof typeof ADMIN_PAYMENT_METHODS, string> = {
-  payment_mobile_money: "Mobile Money",
-  payment_card: "Visa, Mastercard et PayPal",
-  payment_ashtech: "Paiement Afrique et cryptomonnaie",
-};
-
 function normalizeAdminPaymentMethods(raw: any = {}) {
   const source = raw.items && typeof raw.items === "object" ? raw.items : {};
   const items: Record<string, any> = {};
@@ -2652,17 +2651,249 @@ router.get("/payment-availability", requireAdmin, async (_req: Request, res: Res
   }
 });
 
-function buildPaymentAvailabilityMessage(items: string[]): string {
-  const affected = items.filter(Boolean).join(" ; ");
+type PaymentAvailabilityNoticeItem = { label: string; enabled: boolean; countryCode?: string; methodKey?: string };
+
+function buildPaymentAvailabilityMessage(items: PaymentAvailabilityNoticeItem[]): string {
+  const affected = items.map(item =>
+    String(item.label || "").trim() + " : " + (item.enabled ? "désormais disponible" : "temporairement indisponible")
+  ).filter(Boolean).join(" ; ");
   return [
-    "Nous vous informons qu'une interruption temporaire touche actuellement les moyens de paiement suivants : " + affected + ".",
-    "Cette situation concerne uniquement les moyens et les pays indiqués dans cette notification. Les autres options affichées comme disponibles sur la page Recharger votre solde restent utilisables.",
-    "Vous pouvez choisir un autre moyen de paiement disponible depuis votre portefeuille Texerra. Les soldes déjà crédités et les recharges déjà confirmées ne sont pas affectés.",
+    "Nous vous informons qu'une mise à jour vient d'être effectuée sur les moyens de paiement Texerra suivants : " + affected + ".",
+    "Seuls les moyens de paiement et les pays indiqués dans cette notification sont concernés. Les autres options présentées comme disponibles sur la page Recharger votre solde restent utilisables.",
+    "Les soldes déjà crédités et les recharges déjà confirmées ne sont pas affectés.",
     "Si votre compte bancaire ou votre portefeuille mobile a été débité sans que votre solde Texerra soit crédité, évitez de relancer immédiatement une deuxième opération. Contactez notre assistance en transmettant la référence de paiement et, si possible, le reçu de transaction.",
-    "Nos équipes suivent la situation et actualiseront les disponibilités dès le rétablissement. Nous vous prions de nous excuser pour cette gêne et vous remercions pour votre patience.",
     "Assistance : support@texerra.site · WhatsApp : +1 (242) 454-2961."
   ].join(" ");
 }
+
+const PAYMENT_PROVIDER_KEYS: Record<string, string> = {
+  payment_mobile_money: "accountpe",
+  payment_card: "nelsiuspay",
+  payment_ashtech: "ashtechpay",
+};
+const PAYMENT_EMAIL_ACTIVE_DAYS = 90;
+const PAYMENT_EMAIL_BATCH_SIZE = 30;
+const VALID_PAYMENT_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function paymentTimestampMillis(value: any): number {
+  if (value && typeof value.toMillis === "function") return value.toMillis();
+  if (value && typeof value.toDate === "function") return value.toDate().getTime();
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "number") return value;
+  const parsed = Date.parse(String(value ?? ""));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+async function findActivePaymentAvailabilityRecipients(args: {
+  providerKey: string;
+  countryCodes: string[];
+  methodKeys: string[];
+  excludeUserIds: string[];
+}) {
+  const provider = PAYMENT_PROVIDER_KEYS[args.providerKey];
+  if (!provider) throw new Error("Partenaire de paiement inconnu.");
+  const countryCodes = new Set(args.countryCodes.map(value => value.toUpperCase()));
+  const methodKeys = new Set(args.methodKeys.map(value => value.toLowerCase()));
+  const cutoffMs = Date.now() - PAYMENT_EMAIL_ACTIVE_DAYS * 86400000;
+  const excluded = new Set(args.excludeUserIds);
+  const topupSnapshot = await firestoreDb.collection("topups").orderBy("createdAt", "desc").limit(2500).get();
+  const activity = new Map<string, { count: number; latestAt: string; countrylessCount: number }>();
+
+  for (const doc of topupSnapshot.docs) {
+    const data = doc.data();
+    const createdAtMs = paymentTimestampMillis(data.createdAt);
+    if (!createdAtMs || createdAtMs < cutoffMs) continue;
+    if (String(data.provider ?? data.paymentProvider ?? "").trim().toLowerCase() !== provider) continue;
+    if (methodKeys.size) {
+      const values = [data.operator, data.method, data.brand].map(value => String(value ?? "").trim().toLowerCase());
+      if (![...methodKeys].some(key => values.includes(key))) continue;
+    }
+    const userId = String(data.userId ?? "").trim();
+    if (!userId || excluded.has(userId)) continue;
+    const countryCode = String(data.countryIso ?? data.country_code ?? "").trim().toUpperCase();
+    if (countryCodes.size && countryCode && !countryCodes.has(countryCode)) continue;
+    const current = activity.get(userId) ?? { count: 0, latestAt: "", countrylessCount: 0 };
+    current.count += 1;
+    if (!countryCode) current.countrylessCount += 1;
+    const createdAt = new Date(createdAtMs).toISOString();
+    if (createdAt > current.latestAt) current.latestAt = createdAt;
+    activity.set(userId, current);
+  }
+
+  const ranked = [...activity.entries()].sort((a, b) =>
+    b[1].count - a[1].count || b[1].latestAt.localeCompare(a[1].latestAt)
+  );
+  const recipients: Array<{
+    userId: string; name: string; email: string; lastSignInAt: string;
+    activityCount: number; lastPaymentAt: string;
+  }> = [];
+  let hasMore = false;
+  const dateKey = notificationDateKey();
+
+  for (let offset = 0; offset < ranked.length; offset += 100) {
+    const chunk = ranked.slice(offset, offset + 100);
+    const profiles = await firestoreDb.getAll(...chunk.map(([userId]) => firestoreDb.collection("users").doc(userId)));
+    const authResult = await getAdminAuth().getUsers(chunk.map(([userId]) => ({ uid: userId })));
+    const authByUid = new Map(authResult.users.map(user => [user.uid, user]));
+
+    for (let index = 0; index < chunk.length; index += 1) {
+      const [userId, stats] = chunk[index];
+      const profileSnapshot = profiles[index];
+      const authUser = authByUid.get(userId);
+      if (!profileSnapshot.exists || !authUser || authUser.disabled) continue;
+      const profile = profileSnapshot.data() || {};
+      const email = String(authUser.email || profile.email || "").trim();
+      if (!VALID_PAYMENT_EMAIL.test(email) || String(profile.notificationEmailLastSentDate || "") === dateKey) continue;
+      const lastSignInMs = Date.parse(String(authUser.metadata.lastSignInTime || ""));
+      if (!Number.isFinite(lastSignInMs) || lastSignInMs < cutoffMs) continue;
+
+      if (countryCodes.size && stats.countrylessCount > 0 && stats.count === stats.countrylessCount) {
+        const profileCountry = String(profile.countryIso ?? "").trim().toUpperCase();
+        if (!profileCountry || !countryCodes.has(profileCountry)) continue;
+      }
+      recipients.push({
+        userId,
+        name: String(profile.name ?? authUser.displayName ?? "").trim().slice(0, 100),
+        email,
+        lastSignInAt: new Date(lastSignInMs).toISOString(),
+        activityCount: stats.count,
+        lastPaymentAt: stats.latestAt,
+      });
+      if (recipients.length >= PAYMENT_EMAIL_BATCH_SIZE + 1) {
+        hasMore = true;
+        break;
+      }
+    }
+    if (hasMore) break;
+  }
+  return { recipients: recipients.slice(0, PAYMENT_EMAIL_BATCH_SIZE), hasMore, activeDays: PAYMENT_EMAIL_ACTIVE_DAYS };
+}
+
+router.post("/payment-availability/preview", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const providerKey = String(req.body?.providerKey ?? "");
+    if (!Object.prototype.hasOwnProperty.call(PAYMENT_PROVIDER_KEYS, providerKey)) {
+      res.status(400).json({ error: "Partenaire de paiement inconnu." });
+      return;
+    }
+    const rawItems = Array.isArray(req.body?.affectedItems) ? req.body.affectedItems : [];
+    const affectedItems: PaymentAvailabilityNoticeItem[] = rawItems.map((entry: any) => ({
+      label: String(entry?.label ?? "").trim().slice(0, 180),
+      enabled: entry?.enabled === true,
+      ...( /^[A-Z]{2}$/.test(String(entry?.countryCode ?? "").toUpperCase()) ? { countryCode: String(entry.countryCode).toUpperCase() } : {}),
+      ...( /^[a-z0-9_-]{1,80}$/i.test(String(entry?.methodKey ?? "")) ? { methodKey: String(entry.methodKey).toLowerCase() } : {}),
+    })).filter((entry: PaymentAvailabilityNoticeItem) => entry.label);
+    if (!affectedItems.length || rawItems.length > 200) {
+      res.status(400).json({ error: "Aucun changement de disponibilité valide à notifier." });
+      return;
+    }
+    const countryCodes = [...new Set([
+      ...(Array.isArray(req.body?.countryCodes) ? req.body.countryCodes : []),
+      ...affectedItems.map(item => item.countryCode || ""),
+    ].map((value: unknown) => String(value ?? "").trim().toUpperCase()).filter(value => /^[A-Z]{2}$/.test(value)))];
+    const hasCountryWideChange = affectedItems.some(item => Boolean(item.countryCode) && !item.methodKey);
+    const methodKeys = hasCountryWideChange ? [] : [...new Set([
+      ...(Array.isArray(req.body?.methodKeys) ? req.body.methodKeys : []),
+      ...affectedItems.map(item => item.methodKey || ""),
+    ].map((value: unknown) => String(value ?? "").trim().toLowerCase()).filter(Boolean))];
+    const excludeUserIds = Array.isArray(req.body?.excludeUserIds)
+      ? [...new Set(req.body.excludeUserIds.map((value: unknown) => String(value ?? "").trim()).filter(Boolean))].slice(0, 1000)
+      : [];
+
+    const result = await findActivePaymentAvailabilityRecipients({ providerKey, countryCodes, methodKeys, excludeUserIds });
+    const dateKey = notificationDateKey();
+    const quotaSnap = await firestoreDb.collection("notification_mail_quotas").doc(dateKey).get();
+    const quota = quotaSnap.data() || {};
+    const remainingQuota = Math.max(0, Math.min(
+      DAILY_NOTIFICATION_EMAIL_LIMIT - Number(quota.usedCount ?? 0),
+      DAILY_CAMPAIGN_EMAIL_LIMIT - Number(quota.campaignUsedCount ?? 0),
+      DAILY_PAYMENT_AVAILABILITY_EMAIL_LIMIT,
+    ));
+    const previewRef = firestoreDb.collection("payment_availability_previews").doc();
+    const title = "Mise à jour des moyens de paiement — Texerra";
+    const message = buildPaymentAvailabilityMessage(affectedItems);
+    const createdAt = new Date().toISOString();
+    await previewRef.set({
+      status: "prepared", providerKey, countryCodes, methodKeys, affectedItems,
+      recipients: result.recipients, hasMore: result.hasMore, title, message,
+      adminUid: String((req as any).userId ?? ""), createdAt,
+      expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+    });
+    res.json({
+      previewId: previewRef.id, recipients: result.recipients, hasMore: result.hasMore,
+      activeDays: result.activeDays, batchSize: PAYMENT_EMAIL_BATCH_SIZE,
+      remainingDailyQuota: remainingQuota, title, message,
+    });
+  } catch (error) {
+    console.error("Admin payment availability preview error:", error);
+    res.status(500).json({ error: "Impossible de préparer la liste des destinataires actifs." });
+  }
+});
+
+router.post("/payment-availability/campaign", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const previewId = String(req.body?.previewId ?? "").trim();
+    const selectedUserIds = Array.isArray(req.body?.selectedUserIds)
+      ? [...new Set(req.body.selectedUserIds.map((value: unknown) => String(value ?? "").trim()).filter(Boolean))]
+      : [];
+    if (!/^[A-Za-z0-9_-]{1,150}$/.test(previewId) || !selectedUserIds.length || selectedUserIds.length > PAYMENT_EMAIL_BATCH_SIZE) {
+      res.status(400).json({ error: "Sélection invalide. Un lot contient au maximum 30 utilisateurs." });
+      return;
+    }
+    const previewRef = firestoreDb.collection("payment_availability_previews").doc(previewId);
+    const campaignRef = firestoreDb.collection("notification_jobs").doc();
+    const now = new Date().toISOString();
+    let queuedCount = 0;
+    await firestoreDb.runTransaction(async transaction => {
+      const previewSnapshot = await transaction.get(previewRef);
+      if (!previewSnapshot.exists) throw new Error("Cet aperçu n'existe plus. Préparez une nouvelle liste.");
+      const preview = previewSnapshot.data() || {};
+      if (preview.status !== "prepared") throw new Error("Cet aperçu a déjà été utilisé.");
+      if (Date.parse(String(preview.expiresAt ?? "")) <= Date.now()) throw new Error("Cet aperçu a expiré. Préparez une nouvelle liste.");
+      if (String(preview.adminUid ?? "") !== String((req as any).userId ?? "")) {
+        throw new Error("Cet aperçu appartient à une autre session administrateur.");
+      }
+      const previewRecipients = Array.isArray(preview.recipients) ? preview.recipients : [];
+      const allowedIds = new Set(previewRecipients.map((entry: any) => String(entry?.userId ?? "")));
+      if (selectedUserIds.some((id: string) => !allowedIds.has(id))) {
+        throw new Error("La sélection contient un utilisateur absent de l'aperçu confirmé.");
+      }
+      const approvedRecipientDetails = previewRecipients
+        .filter((entry: any) => selectedUserIds.includes(String(entry?.userId ?? "")))
+        .map((entry: any) => ({
+          userId: String(entry.userId),
+          email: String(entry.email ?? "").trim(),
+          name: String(entry.name ?? "").trim().slice(0, 100),
+        }));
+      if (approvedRecipientDetails.length !== selectedUserIds.length || approvedRecipientDetails.some((entry: any) => !VALID_PAYMENT_EMAIL.test(entry.email))) {
+        throw new Error("La liste des destinataires confirmés est incomplète ou invalide.");
+      }
+      transaction.create(campaignRef, {
+        type: "payment_availability", status: "pending",
+        providerKey: String(preview.providerKey ?? ""),
+        countryCodes: Array.isArray(preview.countryCodes) ? preview.countryCodes : [],
+        methodKeys: Array.isArray(preview.methodKeys) ? preview.methodKeys : [],
+        affectedItems: Array.isArray(preview.affectedItems) ? preview.affectedItems : [],
+        title: String(preview.title ?? "Mise à jour des moyens de paiement — Texerra"),
+        message: String(preview.message ?? ""),
+        targetUserIds: selectedUserIds, emailCandidates: selectedUserIds,
+        emailRecipientDetails: approvedRecipientDetails,
+        emailCursor: 0, emailReservedCount: 0, emailCompleted: false,
+        emailOnly: true, pushCompleted: true, pushCursor: selectedUserIds.length,
+        adminConfirmed: true, adminConfirmedBy: String((req as any).userId ?? ""),
+        adminConfirmedAt: now, batchSize: selectedUserIds.length,
+        candidatesCount: selectedUserIds.length, createdAt: now,
+      });
+      transaction.update(previewRef, { status: "queued", selectedUserIds, campaignId: campaignRef.id, queuedAt: now });
+      queuedCount = selectedUserIds.length;
+    });
+    res.json({ ok: true, campaignId: campaignRef.id, queuedCount, message: "Le lot d'e-mails a été mis en file d'envoi." });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Impossible de mettre les e-mails en file d'envoi.";
+    console.error("Admin payment availability campaign queue error:", error);
+    res.status(400).json({ error: message });
+  }
+});
 
 router.put("/payment-availability", requireAdmin, async (req: Request, res: Response) => {
   try {
@@ -2671,14 +2902,10 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
       const enabled = req.body.enabled;
       const onlySelected = req.body?.onlySelected === true;
       const restoreAll = req.body?.countryScopeMode === "all";
-      const countryCodesRaw = Array.isArray(req.body.countryCodes)
-        ? req.body.countryCodes
-        : [req.body.countryCode];
-      const countryCodes: string[] = [...new Set<string>(
-        (countryCodesRaw as unknown[])
-          .map((value: unknown): string => String(value || "").trim().toUpperCase())
-          .filter((code: string): boolean => Boolean(code))
-      )];
+      const countryCodesRaw = Array.isArray(req.body.countryCodes) ? req.body.countryCodes : [req.body.countryCode];
+      const countryCodes = [...new Set((countryCodesRaw as unknown[])
+        .map(value => String(value || "").trim().toUpperCase())
+        .filter(code => Boolean(code)))];
       const incomingMethods = req.body.methods;
 
       if (!Object.prototype.hasOwnProperty.call(ADMIN_PAYMENT_METHODS, providerKey)) {
@@ -2691,10 +2918,8 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
           return;
         }
       } else if (
-        typeof enabled !== "boolean" ||
-        !countryCodes.length ||
-        countryCodes.length > 200 ||
-        countryCodes.some((code: string) => !/^[A-Z]{2}$/.test(code))
+        typeof enabled !== "boolean" || !countryCodes.length || countryCodes.length > 200 ||
+        countryCodes.some(code => !/^[A-Z]{2}$/.test(code))
       ) {
         res.status(400).json({ error: "Sélection de pays ou statut de disponibilité invalide." });
         return;
@@ -2707,9 +2932,7 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
 
       const catalogs = await getPaymentProviderCatalogsForAdmin();
       const provider = catalogs.find(item => item.key === providerKey);
-      const selectedCountries = restoreAll
-        ? []
-        : countryCodes.map((code: string) => provider?.countries.find(item => item.code === code));
+      const selectedCountries = restoreAll ? [] : countryCodes.map(code => provider?.countries.find(item => item.code === code));
       if (!provider || (!restoreAll && selectedCountries.some(country => !country))) {
         res.status(400).json({ error: "Un ou plusieurs pays ne figurent pas dans le catalogue actuel du partenaire." });
         return;
@@ -2729,28 +2952,7 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
       }
 
       const settingsRef = firestoreDb.collection("platformSettings").doc("paymentMethods");
-      const campaignRef = firestoreDb.collection("notification_jobs").doc();
-      const confirmNotifications = req.body?.confirmNotifications === true;
-      const publicLabel = ADMIN_PAYMENT_PUBLIC_LABELS[providerKey];
-      let newlyUnavailableItems: string[] = [];
-      let campaignCountryCodes: string[] = [];
-      let campaignMethodKeys: string[] = [];
-      let campaignQueued = false;
-
-      const countryItemLabel = (country: any, methodKeys?: string[]) => {
-        const labels = methodKeys?.length
-          ? country.methods.filter((method: any) => methodKeys.includes(method.key)).map((method: any) => method.label)
-          : country.methods.filter((method: any) => method.enabled !== false).map((method: any) => method.label);
-        const visibleNames = labels.length ? [...new Set(labels)] : [publicLabel];
-        return visibleNames.join(", ") + " — " + country.name;
-      };
-
       await firestoreDb.runTransaction(async transaction => {
-        campaignQueued = false;
-        newlyUnavailableItems = [];
-        campaignCountryCodes = [];
-        campaignMethodKeys = [];
-
         const snapshot = await transaction.get(settingsRef);
         const current = snapshot.exists ? (snapshot.data() || {}) : {};
         const allCountries = current.countries && typeof current.countries === "object" ? current.countries : {};
@@ -2763,27 +2965,14 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
         const previousMode = previousScope.mode === "selected" ? "selected" : "all";
         const previousAllowed = new Set<string>(
           (Array.isArray(previousScope.allowedCountryCodes) ? previousScope.allowedCountryCodes : [])
-            .map((value: unknown) => String(value).trim().toUpperCase())
+            .map(value => String(value).trim().toUpperCase())
         );
-        const wasAvailable = (code: string) => {
-          const stored = providerCountries[code] || {};
-          return previousMode === "selected" ? previousAllowed.has(code) : stored.enabled !== false;
-        };
         let nextScope: Record<string, any> = { ...previousScope };
-        let campaignHasFullCountry = onlySelected;
 
         if (onlySelected) {
-          const selectedSet = new Set(countryCodes);
-          for (const country of provider.countries) {
-            if (wasAvailable(country.code) && !selectedSet.has(country.code)) {
-              newlyUnavailableItems.push(countryItemLabel(country));
-              campaignCountryCodes.push(country.code);
-            }
-          }
           nextScope = { mode: "selected", allowedCountryCodes: countryCodes };
         } else if (restoreAll) {
-          // On retire uniquement la restriction par liste blanche. Les blocages
-          // individuels précédemment enregistrés restent intacts.
+          // Seule la limite par liste blanche est retirée ; les blocages manuels restent appliqués.
           nextScope = { mode: "all", allowedCountryCodes: [] };
         } else {
           const nextAllowed = new Set(previousAllowed);
@@ -2791,81 +2980,27 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
             const currentCountry = nextProviderCountries[code] && typeof nextProviderCountries[code] === "object"
               ? nextProviderCountries[code]
               : {};
-            const countryMeta = selectedCountries.find(country => country?.code === code)!;
-            const currentlyAvailable = wasAvailable(code);
-
             if (previousMode === "selected") {
               if (enabled) nextAllowed.add(code);
               else nextAllowed.delete(code);
             } else {
               nextProviderCountries[code] = { ...currentCountry, enabled };
             }
-
-            if (!enabled && currentlyAvailable) {
-              newlyUnavailableItems.push(countryItemLabel(countryMeta));
-              campaignCountryCodes.push(code);
-              campaignHasFullCountry = true;
-            }
-
             if (code === countryCodes[0] && incomingMethods !== undefined) {
-              const nextMethods = { ...(currentCountry.methods || {}), ...methods };
-              const newlyDisabledMethods: string[] = [];
-              for (const [methodKey, methodEnabled] of Object.entries(methods)) {
-                if (methodEnabled === false && currentCountry.methods?.[methodKey] !== false && currentlyAvailable) {
-                  newlyDisabledMethods.push(methodKey);
-                  const methodLabel = countryMeta.methods.find(item => item.key === methodKey)?.label || methodKey;
-                  newlyUnavailableItems.push(methodLabel + " — " + countryMeta.name);
-                }
-              }
-              if (newlyDisabledMethods.length) {
-                campaignCountryCodes.push(code);
-                campaignMethodKeys.push(...newlyDisabledMethods);
-              }
               nextProviderCountries[code] = {
                 ...(nextProviderCountries[code] || currentCountry),
-                methods: nextMethods,
+                methods: { ...(currentCountry.methods || {}), ...methods },
               };
             }
           }
-          if (previousMode === "selected") {
-            nextScope = { mode: "selected", allowedCountryCodes: [...nextAllowed] };
-          }
+          if (previousMode === "selected") nextScope = { mode: "selected", allowedCountryCodes: [...nextAllowed] };
         }
-
-        const uniqueCountryCodes = [...new Set(campaignCountryCodes)];
-        const uniqueItems = [...new Set(newlyUnavailableItems)];
-        campaignCountryCodes = uniqueCountryCodes;
-        campaignMethodKeys = campaignHasFullCountry ? [] : [...new Set(campaignMethodKeys)];
 
         transaction.set(settingsRef, {
-          countries: {
-            ...allCountries,
-            [providerKey]: nextProviderCountries,
-          },
-          countryScopes: {
-            ...allScopes,
-            [providerKey]: nextScope,
-          },
+          countries: { ...allCountries, [providerKey]: nextProviderCountries },
+          countryScopes: { ...allScopes, [providerKey]: nextScope },
           updatedAt: FieldValue.serverTimestamp(),
         }, { merge: true });
-
-        if (confirmNotifications && uniqueItems.length > 0) {
-          const campaignMessage = buildPaymentAvailabilityMessage(uniqueItems);
-          transaction.create(campaignRef, {
-            type: "payment_availability",
-            status: "pending",
-            providerKey,
-            countryCodes: campaignCountryCodes,
-            methodKeys: campaignMethodKeys.map(value => value.toLowerCase()),
-            affectedItems: uniqueItems,
-            title: "Information importante sur vos moyens de paiement",
-            message: campaignMessage,
-            emailCompleted: false,
-            pushCompleted: false,
-            createdAt: new Date().toISOString(),
-          });
-          campaignQueued = true;
-        }
       });
 
       const saved = await settingsRef.get();
@@ -2874,8 +3009,7 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
         ok: true,
         items: normalizeAdminPaymentMethods(savedData),
         providers: await getPaymentProviderCatalogsForAdmin(),
-        campaignQueued,
-        ...(campaignQueued ? { campaignId: campaignRef.id } : {}),
+        campaignQueued: false,
       });
       return;
     }
@@ -2891,56 +3025,23 @@ router.put("/payment-availability", requireAdmin, async (req: Request, res: Resp
     }
     const message = typeof req.body?.message === "string" ? req.body.message.trim().slice(0, 250) : "";
     const settingsRef = firestoreDb.collection("platformSettings").doc("paymentMethods");
-    const campaignRef = firestoreDb.collection("notification_jobs").doc();
-    const confirmNotifications = req.body?.confirmNotifications === true;
-    const publicLabel = ADMIN_PAYMENT_PUBLIC_LABELS[key as keyof typeof ADMIN_PAYMENT_PUBLIC_LABELS];
-    let campaignQueued = false;
-
     await firestoreDb.runTransaction(async transaction => {
-      campaignQueued = false;
-      const snapshot = await transaction.get(settingsRef);
-      const current = snapshot.exists ? (snapshot.data() || {}) : {};
-      const currentItems = current.items && typeof current.items === "object" ? current.items : {};
-      const previousItem = currentItems[key] && typeof currentItems[key] === "object" ? currentItems[key] : {};
-      const becameUnavailable = req.body.enabled === false && previousItem.enabled !== false;
-
       transaction.set(settingsRef, {
         items: { [key]: { enabled: req.body.enabled, message } },
         updatedAt: FieldValue.serverTimestamp(),
       }, { merge: true });
-
-      if (confirmNotifications && becameUnavailable) {
-        const custom = message ? " Précision : " + message : "";
-        const campaignMessage = buildPaymentAvailabilityMessage([publicLabel]) + custom;
-        transaction.create(campaignRef, {
-          type: "payment_availability",
-          status: "pending",
-          providerKey: key,
-          countryCodes: [],
-          affectedItems: [publicLabel],
-          title: "Information importante sur vos moyens de paiement",
-          message: campaignMessage,
-          emailCompleted: false,
-          pushCompleted: false,
-          createdAt: new Date().toISOString(),
-        });
-        campaignQueued = true;
-      }
     });
 
     const snap = await settingsRef.get();
-    const providers = await getPaymentProviderCatalogsForAdmin();
     res.json({
       ok: true,
       items: normalizeAdminPaymentMethods(snap.data()),
-      providers,
-      campaignQueued,
-      ...(campaignQueued ? { campaignId: campaignRef.id } : {}),
+      providers: await getPaymentProviderCatalogsForAdmin(),
+      campaignQueued: false,
     });
   } catch (error) {
     console.error("Admin payment availability save error:", error);
     res.status(500).json({ error: "Impossible d'enregistrer ce moyen de paiement." });
   }
 });
-
 export default router;

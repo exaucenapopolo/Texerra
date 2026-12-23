@@ -24,6 +24,42 @@ type PaymentProvider = {
   allowedCountryCodes: string[];
   countries: ProviderCountry[];
 };
+type AvailabilityNoticeItem = { label: string; enabled: boolean; countryCode?: string; methodKey?: string };
+type CampaignRecipient = { userId: string; name: string; email: string; lastSignInAt: string; activityCount: number; lastPaymentAt: string };
+type PaymentAvailabilityPreview = {
+  previewId: string; recipients: CampaignRecipient[]; hasMore: boolean; activeDays: number;
+  batchSize: number; remainingDailyQuota: number; title: string; message: string;
+};
+type PaymentCampaignContext = { providerKey: string; affectedItems: AvailabilityNoticeItem[]; excludeUserIds: string[] };
+
+function diffProviderAvailability(previous: PaymentProvider | undefined, next: PaymentProvider | undefined): AvailabilityNoticeItem[] {
+  if (!previous || !next) return [];
+  const changes: AvailabilityNoticeItem[] = [];
+  for (const country of next.countries) {
+    const before = previous.countries.find(item => item.code === country.code);
+    if (!before) continue;
+    const countryChanged = before.enabled !== country.enabled;
+    if (countryChanged) {
+      const visibleMethods = (country.enabled ? country.methods : before.methods)
+        .filter(method => method.enabled)
+        .map(method => method.label);
+      changes.push({
+        label: (visibleMethods.join(", ") || previous.label) + " — " + country.name,
+        enabled: country.enabled,
+        countryCode: country.code,
+      });
+    }
+    if (!countryChanged || country.enabled) {
+      for (const method of country.methods) {
+        const oldMethod = before.methods.find(item => item.key === method.key);
+        if (oldMethod && oldMethod.enabled !== method.enabled) {
+          changes.push({ label: method.label + " — " + country.name, enabled: method.enabled, countryCode: country.code, methodKey: method.key });
+        }
+      }
+    }
+  }
+  return changes;
+}
 
 const DEFAULT_ITEMS: PaymentItem[] = [
   {
@@ -51,7 +87,15 @@ const DEFAULT_ITEMS: PaymentItem[] = [
 
 export default function PaymentAvailabilityPanel({ token }: { token: string }) {
   const [items, setItems] = useState<PaymentItem[]>(DEFAULT_ITEMS);
+  const [savedItems, setSavedItems] = useState<PaymentItem[]>(DEFAULT_ITEMS);
   const [providers, setProviders] = useState<PaymentProvider[]>([]);
+  const [savedProviders, setSavedProviders] = useState<PaymentProvider[]>([]);
+  const [emailPreview, setEmailPreview] = useState<PaymentAvailabilityPreview | null>(null);
+  const [emailSelectedIds, setEmailSelectedIds] = useState<string[]>([]);
+  const [campaignContext, setCampaignContext] = useState<PaymentCampaignContext | null>(null);
+  const [emailNextBatchAvailable, setEmailNextBatchAvailable] = useState(false);
+  const [emailPreparing, setEmailPreparing] = useState(false);
+  const [emailQueueing, setEmailQueueing] = useState(false);
   const [selectedProviderKey, setSelectedProviderKey] = useState("payment_ashtech");
   const [selectedCountryCode, setSelectedCountryCode] = useState("");
   const [selectedCountryCodes, setSelectedCountryCodes] = useState<string[]>([]);
@@ -91,10 +135,13 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
       if (!response.ok) throw new Error(data.error || "Impossible de charger les paramètres de paiement.");
 
       const rows = data.items || {};
-      setItems(DEFAULT_ITEMS.map(base => ({ ...base, ...(rows[base.key] || {}) })));
+      const nextItems = DEFAULT_ITEMS.map(base => ({ ...base, ...(rows[base.key] || {}) }));
+      setItems(nextItems);
+      setSavedItems(nextItems);
 
       const nextProviders = Array.isArray(data.providers) ? data.providers as PaymentProvider[] : [];
       setProviders(nextProviders);
+      setSavedProviders(nextProviders);
       const selected = nextProviders.find(provider => provider.key === selectedProviderKey) || nextProviders[0];
       if (selected) {
         setSelectedProviderKey(selected.key);
@@ -124,56 +171,121 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
     setItems(current => current.map(item => item.key === key ? { ...item, ...patch } : item));
   };
 
-  const commitItem = async (item: PaymentItem, confirmNotifications: boolean) => {
+  const prepareEmailPreview = async (context: PaymentCampaignContext) => {
+    if (!context.affectedItems.length) {
+      setNotice("La disponibilité est enregistrée. Aucun changement effectif ne nécessite d'e-mail.");
+      return;
+    }
+    setEmailPreparing(true);
+    setError("");
+    setNotice("");
+    setCampaignContext(context);
+    try {
+      const response = await fetch("/api/admin/payment-availability/preview", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          providerKey: context.providerKey,
+          affectedItems: context.affectedItems,
+          excludeUserIds: context.excludeUserIds,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Impossible de préparer la liste des destinataires.");
+      const preview = data as PaymentAvailabilityPreview;
+      setEmailPreview(preview);
+      setEmailSelectedIds((preview.recipients || []).map(recipient => recipient.userId));
+      setEmailNextBatchAvailable(false);
+    } catch (previewError) {
+      setError(previewError instanceof Error ? previewError.message : "Impossible de préparer la liste des destinataires.");
+    } finally {
+      setEmailPreparing(false);
+    }
+  };
+
+  const commitItem = async (item: PaymentItem, prepareEmails: boolean) => {
     setSavingKey(item.key);
     setError("");
     setNotice("");
+    const previous = savedItems.find(row => row.key === item.key);
+    const affectedItems: AvailabilityNoticeItem[] = previous && previous.enabled !== item.enabled
+      ? [{ label: item.label, enabled: item.enabled }]
+      : [];
     try {
       const response = await fetch("/api/admin/payment-availability", {
         method: "PUT",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          key: item.key,
-          enabled: item.enabled,
-          message: item.message,
-          confirmNotifications,
-        }),
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ key: item.key, enabled: item.enabled, message: item.message }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Impossible d'enregistrer cette disponibilité.");
 
       const rows = data.items || {};
-      setItems(current => current.map(row =>
-        row.key === item.key ? { ...row, ...(rows[item.key] || {}) } : row
-      ));
-      if (Array.isArray(data.providers)) setProviders(data.providers as PaymentProvider[]);
-      setNotice(
-        "Disponibilité générale enregistrée." +
-        (data.campaignQueued ? " La campagne d'information a été mise en file d'envoi." : "")
-      );
+      const nextItems = items.map(row => row.key === item.key ? { ...row, ...(rows[item.key] || {}) } : row);
+      setItems(nextItems);
+      setSavedItems(nextItems);
+      if (Array.isArray(data.providers)) {
+        setProviders(data.providers as PaymentProvider[]);
+        setSavedProviders(data.providers as PaymentProvider[]);
+      }
       setPendingGlobalItem(null);
+      setCampaignContext(null);
+      setEmailNextBatchAvailable(false);
+      setNotice("Disponibilité générale enregistrée sans envoyer de notification.");
+      if (prepareEmails && affectedItems.length) {
+        await prepareEmailPreview({ providerKey: item.key, affectedItems, excludeUserIds: [] });
+      } else if (prepareEmails) {
+        setNotice("Les réglages ont été enregistrés. Aucun changement de disponibilité ne nécessite d'e-mail.");
+      }
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Erreur d'enregistrement.");
-      setPendingGlobalItem(null);
     } finally {
       setSavingKey("");
     }
   };
 
-  const saveItem = (item: PaymentItem) => {
-    if (!item.enabled) {
-      setPendingGlobalItem(item);
-      return;
-    }
-    void commitItem(item, false);
-  };
+  const saveItem = (item: PaymentItem) => setPendingGlobalItem(item);
 
-  const confirmGlobalItemChange = () => {
+  const saveGlobalWithoutNotifying = () => {
+    if (!pendingGlobalItem) return;
+    void commitItem(pendingGlobalItem, false);
+  };
+  const saveGlobalAndPrepareEmails = () => {
     if (!pendingGlobalItem) return;
     void commitItem(pendingGlobalItem, true);
+  };
+
+  const queueSelectedEmailBatch = async () => {
+    if (!emailPreview || !emailSelectedIds.length || emailSelectedIds.length > 30) return;
+    setEmailQueueing(true);
+    setError("");
+    try {
+      const response = await fetch("/api/admin/payment-availability/campaign", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ previewId: emailPreview.previewId, selectedUserIds: emailSelectedIds }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Impossible de mettre les e-mails en file d'envoi.");
+      const excluded = [...new Set([
+        ...(campaignContext?.excludeUserIds || []),
+        ...emailPreview.recipients.map(recipient => recipient.userId),
+      ])];
+      setCampaignContext(campaignContext ? { ...campaignContext, excludeUserIds: excluded } : null);
+      setEmailNextBatchAvailable(emailPreview.hasMore);
+      setNotice(`${data.queuedCount || emailSelectedIds.length} e-mail(s) ont été mis en file d'envoi, dans un lot limité à 30.`);
+      setEmailPreview(null);
+      setEmailSelectedIds([]);
+    } catch (queueError) {
+      setError(queueError instanceof Error ? queueError.message : "Impossible de mettre les e-mails en file d'envoi.");
+    } finally {
+      setEmailQueueing(false);
+    }
+  };
+
+  const prepareNextEmailBatch = () => {
+    if (!campaignContext || !emailNextBatchAvailable) return;
+    void prepareEmailPreview(campaignContext);
   };
 
   const updateSelectedCountry = (patch: Partial<ProviderCountry>) => {
@@ -200,19 +312,17 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
 
   const commitCountryChange = async (
     change: { countryCodes: string[]; enabled: boolean; methods?: Record<string, boolean>; onlySelected?: boolean; countryScopeMode?: "all" },
-    confirmNotifications: boolean
+    prepareEmails: boolean
   ) => {
     if (!selectedProvider || (!change.countryCodes.length && change.countryScopeMode !== "all")) return;
+    const previousProvider = savedProviders.find(provider => provider.key === selectedProvider.key);
     setCountrySaving(true);
     setError("");
     setNotice("");
     try {
       const response = await fetch("/api/admin/payment-availability", {
         method: "PUT",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({
           providerKey: selectedProvider.key,
           ...(change.countryScopeMode === "all" ? { countryScopeMode: "all" } : {
@@ -221,30 +331,35 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
             ...(change.onlySelected ? { onlySelected: true } : {}),
             ...(change.methods ? { methods: change.methods } : {}),
           }),
-          confirmNotifications,
         }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Impossible d'enregistrer les pays.");
 
-      if (Array.isArray(data.providers)) setProviders(data.providers as PaymentProvider[]);
-      const names = selectedProvider.countries
-        .filter(country => change.countryCodes.includes(country.code))
-        .map(country => country.name);
+      const nextProviders = Array.isArray(data.providers) ? data.providers as PaymentProvider[] : providers;
+      const nextProvider = nextProviders.find(provider => provider.key === selectedProvider.key);
+      const affectedItems = diffProviderAvailability(previousProvider, nextProvider);
+      setProviders(nextProviders);
+      setSavedProviders(nextProviders);
+      setPendingCountryChange(null);
+      const names = change.countryScopeMode === "all"
+        ? ["la portée complète du catalogue"]
+        : selectedProvider.countries.filter(country => change.countryCodes.includes(country.code)).map(country => country.name);
       const actionLabel = change.onlySelected
         ? " : disponibilité limitée aux pays sélectionnés."
         : change.countryScopeMode === "all"
-          ? " : limite par sélection retirée. Les blocages individuels sont conservés."
+          ? " : limite par sélection retirée. Les blocages manuels sont conservés."
           : (change.enabled ? " : disponibilité enregistrée." : " : indisponibilité enregistrée.");
-      setNotice(
-        (change.countryScopeMode === "all" ? "Tous les pays du catalogue" : (names.length > 1 ? names.length + " pays" : (names[0] || "Pays"))) +
-        actionLabel +
-        (data.campaignQueued ? " Les notifications et les e-mails d'information sont mis en file d'envoi." : "")
-      );
-      setPendingCountryChange(null);
+      setCampaignContext(null);
+      setEmailNextBatchAvailable(false);
+      setNotice((names.length > 1 ? names.length + " pays" : (names[0] || "Pays")) + actionLabel + " Aucun client n'a été notifié.");
+      if (prepareEmails && affectedItems.length) {
+        await prepareEmailPreview({ providerKey: selectedProvider.key, affectedItems, excludeUserIds: [] });
+      } else if (prepareEmails) {
+        setNotice("Les réglages ont été enregistrés. Aucun changement effectif de disponibilité ne nécessite d'e-mail.");
+      }
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Erreur d'enregistrement.");
-      setPendingCountryChange(null);
     } finally {
       setCountrySaving(false);
     }
@@ -255,16 +370,13 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
     enabled: boolean;
     methods?: Record<string, boolean>;
     onlySelected?: boolean;
+    countryScopeMode?: "all";
   }) => {
-    if (!change.countryCodes.length) {
+    if (!change.countryCodes.length && change.countryScopeMode !== "all") {
       setError("Sélectionnez au moins un pays.");
       return;
     }
-    if (change.onlySelected || !change.enabled || Object.values(change.methods || {}).some(methodEnabled => methodEnabled === false)) {
-      setPendingCountryChange(change);
-      return;
-    }
-    void commitCountryChange(change, false);
+    setPendingCountryChange(change);
   };
 
   const saveCountry = () => {
@@ -285,10 +397,14 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
   };
 
   const restoreAllCountries = () => {
-    void commitCountryChange({ countryCodes: [], enabled: true, countryScopeMode: "all" }, false);
+    beginCountryChange({ countryCodes: [], enabled: true, countryScopeMode: "all" });
   };
 
-  const confirmCountryChange = () => {
+  const saveCountryWithoutNotifying = () => {
+    if (!pendingCountryChange) return;
+    void commitCountryChange(pendingCountryChange, false);
+  };
+  const saveCountryAndPrepareEmails = () => {
     if (!pendingCountryChange) return;
     void commitCountryChange(pendingCountryChange, true);
   };
@@ -321,6 +437,22 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
         <p role="status" className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
           {notice}
         </p>
+      )}
+      {emailNextBatchAvailable && campaignContext && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2">
+          <p className="text-xs text-blue-900">D'autres utilisateurs actifs correspondent à ce changement. Ils ne font pas partie du lot déjà confirmé.</p>
+          <button type="button" onClick={prepareNextEmailBatch} disabled={emailPreparing} className="rounded-lg bg-blue-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
+            {emailPreparing ? "Préparation…" : "Préparer les 30 suivants"}
+          </button>
+        </div>
+      )}
+      {!emailPreview && campaignContext && !emailNextBatchAvailable && error && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+          <p className="text-xs text-amber-900">Le réglage a été enregistré, mais la liste d'e-mails n'a pas pu être préparée. Aucun e-mail n'a été envoyé.</p>
+          <button type="button" onClick={() => void prepareEmailPreview(campaignContext)} disabled={emailPreparing} className="rounded-lg bg-amber-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
+            {emailPreparing ? "Préparation…" : "Réessayer"}
+          </button>
+        </div>
       )}
 
       {loading ? (
@@ -615,20 +747,20 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
             className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl"
           >
             <h3 id="payment-global-confirm-title" className="text-lg font-bold text-slate-900">
-              Confirmer l'information de maintenance
+              Confirmer le changement de disponibilité
             </h3>
             <p className="mt-2 text-sm leading-6 text-slate-600">
-              Vous allez rendre indisponible : <strong>{pendingGlobalItem.label}</strong>.
-              Après confirmation, le réglage sera enregistré et l'information sera mise en file d'envoi.
+              Vous allez {pendingGlobalItem.enabled ? "rendre disponible" : "rendre indisponible"} : <strong>{pendingGlobalItem.label}</strong>.
+              Le réglage sera enregistré sans informer les utilisateurs, sauf si vous choisissez ensuite de préparer une campagne d'e-mails.
             </p>
-            <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
-              {pendingGlobalItem.message} Vous pouvez choisir une autre option affichée comme disponible sur la page de recharge.
-              Les soldes déjà crédités ne sont pas concernés. Si un débit a été effectué sans crédit, invitez le client
-              à transmettre sa référence de transaction à l'assistance.
+            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm leading-6 text-slate-700">
+              {pendingGlobalItem.enabled
+                ? "Les clients pourront de nouveau utiliser ce moyen de paiement."
+                : pendingGlobalItem.message + " Les autres moyens affichés comme disponibles sur la page de recharge restent utilisables."}
               <p className="mt-2 text-xs">
-                Notification dans l'application et push aux comptes ayant activé les notifications.
-                E-mail réservé aux comptes ayant déjà effectué une tentative de paiement, avec un maximum
-                de 30 e-mails de notification par jour pour l'ensemble de la plateforme.
+                Pour préparer un e-mail, la liste proposée sera limitée à 30 utilisateurs actifs : comptes non désactivés,
+                connexion au cours des 90 derniers jours et tentative de recharge avec ce moyen de paiement.
+                Aucun push ni message dans l'application ne sera envoyé.
               </p>
             </div>
             <div className="mt-5 flex flex-wrap justify-end gap-2">
@@ -642,12 +774,22 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
               </button>
               <button
                 type="button"
-                onClick={confirmGlobalItemChange}
+                onClick={saveGlobalWithoutNotifying}
                 disabled={!!savingKey}
-                className="rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
-                {savingKey ? "Enregistrement…" : "Confirmer et enregistrer"}
+                {savingKey ? "Enregistrement…" : "Enregistrer sans prévenir"}
               </button>
+              {savedItems.find(item => item.key === pendingGlobalItem.key)?.enabled !== pendingGlobalItem.enabled && (
+                <button
+                  type="button"
+                  onClick={saveGlobalAndPrepareEmails}
+                  disabled={!!savingKey || emailPreparing}
+                  className="rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                >
+                  {savingKey || emailPreparing ? "Préparation…" : "Enregistrer et voir les destinataires"}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -662,45 +804,59 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
             className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl"
           >
             <h3 id="payment-availability-confirm-title" className="text-lg font-bold text-slate-900">
-              Confirmer la notification de maintenance
+              Confirmer le changement de disponibilité
             </h3>
             <p className="mt-2 text-sm leading-6 text-slate-600">
               {pendingCountryChange.onlySelected
-                ? "Vous allez limiter ce moyen de paiement aux pays cochés. Les autres pays actuellement accessibles deviendront indisponibles pour ce partenaire, sans modifier les réglages globaux ni les autres partenaires."
-                : <>Vous allez enregistrer une indisponibilité pour les éléments sélectionnés chez {" "}{selectedProvider.label}. Après confirmation, le réglage sera enregistré et la campagne d'information sera mise en file d'envoi.</>}
-              </p>
+                ? "Vous allez limiter ce partenaire aux pays cochés. Les autres pays actuellement accessibles deviendront indisponibles pour ce partenaire."
+                : pendingCountryChange.countryScopeMode === "all"
+                  ? "Vous allez retirer la limite par sélection. Les blocages individuels enregistrés pour certains pays resteront appliqués."
+                  : <>Vous allez enregistrer la disponibilité des pays et des moyens de paiement sélectionnés chez {" "}{selectedProvider.label}.</>}
+              {" "}Aucun e-mail ni notification n'est envoyé à cette étape.
+            </p>
             <div className="mt-3 max-h-28 overflow-y-auto rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
               {pendingCountryChange.onlySelected
                 ? selectedProvider.countries
                     .filter(country => country.enabled && !pendingCountryChange.countryCodes.includes(country.code))
-                    .map(country => (country.methods.filter(method => method.enabled).map(method => method.label).join(", ") || "Moyens de paiement") + " — " + country.name + " (" + country.code + ")")
+                    .map(country => (country.methods.filter(method => method.enabled).map(method => method.label).join(", ") || "Moyens de paiement") + " — deviendra indisponible : " + country.name + " (" + country.code + ")")
                     .join(" ; ") || "Aucun autre pays ne sera retiré."
-                : selectedProvider.countries
-                    .filter(country => pendingCountryChange.countryCodes.includes(country.code))
-                    .map(country => {
-                      const disabledMethods = pendingCountryChange.methods
-                        ? Object.entries(pendingCountryChange.methods).filter(([, enabled]) => enabled === false).map(([key]) => key)
-                        : [];
-                      const labels = disabledMethods.length
-                        ? country.methods.filter(method => disabledMethods.includes(method.key)).map(method => method.label)
-                        : country.methods.filter(method => method.enabled).map(method => method.label);
-                      return (labels.join(", ") || "Moyen de paiement") + " — " + country.name + " (" + country.code + ")";
-                    })
-                    .join(" ; ")}
+                : pendingCountryChange.countryScopeMode === "all"
+                  ? selectedProvider.countries
+                      .filter(country => !country.enabled)
+                      .map(country => (country.methods.filter(method => method.enabled).map(method => method.label).join(", ") || "Moyens de paiement") + " — pourra être réactivé : " + country.name + " (" + country.code + ")")
+                      .join(" ; ") || "Aucun pays supplémentaire ne sera réactivé."
+                  : selectedProvider.countries
+                      .filter(country => pendingCountryChange.countryCodes.includes(country.code))
+                      .map(country => {
+                        const beforeCountry = savedProviders.find(provider => provider.key === selectedProvider.key)?.countries.find(item => item.code === country.code);
+                        const changedMethods = country.methods.filter(method =>
+                          beforeCountry?.methods.find(oldMethod => oldMethod.key === method.key)?.enabled !== method.enabled
+                        );
+                        const labels = pendingCountryChange.methods
+                          ? changedMethods.map(method => method.label + (method.enabled ? " (disponible)" : " (indisponible)"))
+                          : country.methods.filter(method => method.enabled).map(method => method.label);
+                        return (labels.join(", ") || "Moyens de paiement") + " — " + country.name + " (" + country.code + ")";
+                      })
+                      .join(" ; ")}
             </div>
             <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
-              <strong>Aperçu du message destiné aux clients :</strong>
+              <strong>Changement qui sera enregistré :</strong>
               <p className="mt-1">
                 {pendingCountryChange.onlySelected
-                  ? "Dès maintenant, seuls les pays indiqués comme autorisés resteront disponibles. Les autres pays de ce moyen de paiement seront temporairement bloqués."
-                  : "Nous vous informons que les moyens de paiement et les pays indiqués ci-dessus sont temporairement indisponibles. Les autres moyens affichés comme disponibles sur la page de recharge restent utilisables."}
-                {" "}Les soldes déjà crédités ne sont pas concernés. En cas de débit sans crédit, le client devra contacter l’assistance avec sa référence de transaction.
+                  ? "Seuls les pays sélectionnés resteront accessibles."
+                  : pendingCountryChange.countryScopeMode === "all"
+                    ? "La restriction par liste blanche sera retirée ; les blocages manuels par pays seront conservés."
+                    : pendingCountryChange.methods
+                      ? "Les pays et les moyens individuels seront configurés selon les cases sélectionnées."
+                      : pendingCountryChange.enabled
+                        ? "Les pays sélectionnés seront rendus disponibles."
+                        : "Les pays sélectionnés seront rendus indisponibles."}
+                {" "}Les réglages ne déclenchent aucun e-mail ni notification.
               </p>
               <p className="mt-2 text-xs">
-                Notification dans l'application et push aux comptes concernés ayant activé les notifications.
-                E-mail destiné à 30 comptes ayant déjà tenté un paiement. Les campagnes non transactionnelles
-                partagent un plafond de 60 e-mails par jour sur l'enveloppe de 100, afin de préserver la capacité
-                des e-mails transactionnels.
+                Si tu choisis de préparer un e-mail, une liste de 30 comptes maximum sera affichée avant tout envoi.
+                Les comptes doivent être non désactivés, s'être connectés au cours des 90 derniers jours et avoir tenté une recharge
+                correspondant au fournisseur, au pays ou au moyen concerné. Aucun push ni message dans l'application ne sera envoyé.
               </p>
             </div>
             <div className="mt-5 flex flex-wrap justify-end gap-2">
@@ -714,17 +870,82 @@ export default function PaymentAvailabilityPanel({ token }: { token: string }) {
               </button>
               <button
                 type="button"
-                onClick={confirmCountryChange}
+                onClick={saveCountryWithoutNotifying}
                 disabled={countrySaving}
+                className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {countrySaving ? "Enregistrement…" : "Enregistrer sans prévenir"}
+              </button>
+              <button
+                type="button"
+                onClick={saveCountryAndPrepareEmails}
+                disabled={countrySaving || emailPreparing}
                 className="rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50"
               >
-                {countrySaving ? "Enregistrement…" : "Confirmer et enregistrer"}
+                {countrySaving || emailPreparing ? "Préparation…" : "Enregistrer et voir les destinataires"}
               </button>
             </div>
           </div>
         </div>
       )}
 
+      {emailPreview && (
+        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/60 p-3 sm:p-4" role="presentation">
+          <div role="dialog" aria-modal="true" aria-labelledby="payment-email-preview-title" className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="border-b border-slate-200 px-5 py-4">
+              <h3 id="payment-email-preview-title" className="text-lg font-bold text-slate-900">Vérifier les destinataires avant l'envoi</h3>
+              <p className="mt-1 text-xs leading-5 text-slate-600">
+                Seuls les comptes actifs, non désactivés, connectés au cours des {emailPreview.activeDays} derniers jours et ayant effectué une recharge correspondant au changement sont proposés.
+              </p>
+              <p className="mt-2 text-xs font-semibold text-slate-800">
+                {emailPreview.recipients.length} destinataire(s) proposés · maximum {emailPreview.batchSize} par lot · {emailSelectedIds.length} sélectionné(s)
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500">Aucun e-mail ne partira sans ta confirmation finale. Aucun push ni message dans l'application ne sera envoyé pour cette opération.</p>
+              {emailPreview.remainingDailyQuota < emailPreview.batchSize && (
+                <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  Capacité restante aujourd'hui : {emailPreview.remainingDailyQuota} e-mail(s). Le reste de ce lot attendra le prochain créneau disponible.
+                </p>
+              )}
+              {emailPreview.hasMore && <p className="mt-2 text-xs text-blue-700">D'autres utilisateurs éligibles existent, mais ils ne sont pas inclus dans ce lot.</p>}
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
+              <div className="mb-2 flex justify-end">
+                <button type="button" onClick={() => setEmailSelectedIds(emailPreview.recipients.map(recipient => recipient.userId))} className="text-xs font-semibold text-blue-700">Tout sélectionner</button>
+                <span className="mx-2 text-slate-300">·</span>
+                <button type="button" onClick={() => setEmailSelectedIds([])} className="text-xs font-semibold text-slate-500">Tout désélectionner</button>
+              </div>
+              {emailPreview.recipients.length ? (
+                <div className="space-y-2">
+                  {emailPreview.recipients.map(recipient => (
+                    <label key={recipient.userId} className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3 hover:bg-slate-50">
+                      <input type="checkbox" checked={emailSelectedIds.includes(recipient.userId)} onChange={event => setEmailSelectedIds(current => event.target.checked ? [...current, recipient.userId] : current.filter(id => id !== recipient.userId))} className="mt-1 h-4 w-4 accent-emerald-600"/>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold text-slate-900">{recipient.name || "Utilisateur Texerra"}</span>
+                        <span className="block truncate text-xs text-slate-600">{recipient.email}</span>
+                        <span className="mt-1 block text-[10px] leading-4 text-slate-500">
+                          Dernière connexion : {new Date(recipient.lastSignInAt).toLocaleString("fr-FR")} · {recipient.activityCount} tentative(s) de recharge · dernière activité : {new Date(recipient.lastPaymentAt).toLocaleDateString("fr-FR")}
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Aucun compte actif correspondant n'a été trouvé. Aucun e-mail ne sera envoyé.</div>
+              )}
+              <details className="mt-4 rounded-xl border border-slate-200 p-3">
+                <summary className="cursor-pointer text-xs font-semibold text-slate-700">Aperçu du message envoyé</summary>
+                <p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-slate-600">{emailPreview.message}</p>
+              </details>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 px-4 py-3">
+              <button type="button" onClick={() => { setEmailPreview(null); setEmailSelectedIds([]); }} disabled={emailQueueing} className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700">Ne pas envoyer</button>
+              <button type="button" onClick={() => void queueSelectedEmailBatch()} disabled={emailQueueing || !emailSelectedIds.length || emailSelectedIds.length > 30} className="rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">
+                {emailQueueing ? "Confirmation…" : `Confirmer l'envoi à ${emailSelectedIds.length} utilisateur(s)`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
