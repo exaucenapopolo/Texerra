@@ -121,8 +121,12 @@ async function processCampaignEmails(jobRef: DocumentReference, job: Record<stri
 
     const user = userSnap.data() || {};
     const approved = approvedRecipients.get(userId);
-    const email = String(approved?.email ?? "").trim();
-    if (!approved || !VALID_EMAIL.test(email)) continue;
+    // Les nouvelles campagnes imposent les coordonnées validées pendant l'aperçu.
+    // Les campagnes historiques, déjà confirmées sous l'ancien format, conservent
+    // leur ancien comportement basé sur l'adresse du profil utilisateur.
+    if (job.emailOnly === true && !approved) continue;
+    const email = String(approved?.email ?? user.email ?? "").trim();
+    if (!VALID_EMAIL.test(email)) continue;
 
     const reservation = await reserveNotificationMailSlot(userId, dateKey, "payment_availability");
     if (reservation.reason === "quota_exhausted") {
@@ -133,7 +137,7 @@ async function processCampaignEmails(jobRef: DocumentReference, job: Record<stri
     if (!reservation.reserved) continue;
 
     reservedCount += 1;
-    outgoing.push({ userId, email, name: approved.name || String(user.name ?? "") });
+    outgoing.push({ userId, email, name: approved?.name || String(user.name ?? "") });
     // Checkpoint avant l'appel au fournisseur : une relance ne renverra pas
     // un deuxième mail au même compte si le processus est interrompu.
     await jobRef.set({ emailCursor: cursor, emailReservedCount: reservedCount }, { merge: true });
