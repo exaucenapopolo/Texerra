@@ -179,14 +179,40 @@ export async function atomicRefundOrder(
       return false;
     }
 
-    const [refundDoc, providerRefundDoc, userDoc] = await Promise.all([
+    // Backward-compatible guard: before provider_refunds existed, successful
+    // refunds were recorded only in order_refunds. Search that legacy ledger too,
+    // so a second internal order for the same provider activation cannot be paid.
+    const legacyProviderRefundQuery = firestoreDb.collection("order_refunds")
+      .where("externalOrderId", "==", String(externalOrderId))
+      .limit(1);
+
+    const [refundDoc, providerRefundDoc, legacyProviderRefunds, userDoc] = await Promise.all([
       transaction.get(refundRef),
       transaction.get(providerRefundRef),
+      transaction.get(legacyProviderRefundQuery),
       transaction.get(userRef),
     ]);
     if (refundDoc.exists) return false;
     if (providerRefundDoc.exists) {
       duplicateProviderRefundBlocked = true;
+      return false;
+    }
+    if (!legacyProviderRefunds.empty) {
+      duplicateProviderRefundBlocked = true;
+      const legacy = legacyProviderRefunds.docs[0].data();
+      transaction.create(providerRefundRef, {
+        provider: "grizzlysms",
+        externalOrderId: String(externalOrderId),
+        orderId: String(legacy.orderId ?? legacyProviderRefunds.docs[0].id),
+        userId: String(legacy.userId ?? ""),
+        amount: String(legacy.amount ?? ""),
+        currency: String(legacy.currency ?? "EUR"),
+        status: "completed",
+        reason: String(legacy.reason ?? "legacy_refund"),
+        providerCancellationConfirmed: true,
+        legacyImported: true,
+        createdAt: legacy.createdAt ?? new Date().toISOString(),
+      });
       return false;
     }
     if (!userDoc.exists) return false;
