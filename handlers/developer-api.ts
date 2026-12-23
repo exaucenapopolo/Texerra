@@ -1140,7 +1140,11 @@ apiV1Router.post("/orders/:id/cancel", async (req, res) => {
       }
     }
     const updated = await orderRef.get();
-    res.json({ ok: true, data: publicOrder(orderId, updated.data() ?? order), providerAlreadyCancelled });
+    res.json({
+      ok: true,
+      data: publicOrder(orderId, updated.data() ?? order),
+      providerAlreadyCancelled: providerProof.confirmation === "status_cancelled",
+    });
   } catch (error) {
     console.error("[developer-api] order cancellation failed:", error);
     apiError(res, 500, "cancellation_failed", "Impossible de traiter l’annulation de cette commande.");
