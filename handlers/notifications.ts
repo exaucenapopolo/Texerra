@@ -185,27 +185,18 @@ router.post("/scheduled/order-poll", async (req: Request, res: Response) => {
         } catch (commissionErr) {
           console.error("[notifications] Affiliate commission error:", commissionErr);
         }
-      } else if (
-        result.status === "cancelled" ||
-        (order.expiresAt && new Date(order.expiresAt).getTime() <= Date.now())
-      ) {
-        let providerReleaseConfirmed = result.status === "cancelled";
-        if (!providerReleaseConfirmed) {
-          try {
-            await cancelOrder(externalOrderId);
-            providerReleaseConfirmed = true;
-          } catch (cancelError) {
-            console.error("[notifications] Expired activation cancellation not confirmed; refund withheld:", orderId, cancelError);
-          }
-        }
-
-        if (providerReleaseConfirmed) {
-          const refunded = await atomicRefundOrder(orderId, userId, "expired", true);
-          if (refunded) expired++;
-        } else {
-          errors++;
-        }
+      } else if (result.status === "cancelled") {
+        const expiryTime = order.expiresAt ? new Date(String(order.expiresAt)).getTime() : Number.NaN;
+        const refundStatus = Number.isFinite(expiryTime) && Date.now() > expiryTime ? "expired" : "cancelled";
+        const refunded = await atomicRefundOrder(orderId, userId, refundStatus, {
+          provider: "grizzlysms",
+          externalOrderId,
+          confirmation: "status_cancelled",
+        });
+        if (refunded) expired++;
       }
+      // Si l'activation est encore en attente après notre délai local, on ne
+      // crédite rien : on attend que GrizzlySMS confirme réellement sa fermeture.
     } catch (error) {
       errors++;
       console.error("[notifications] Order poll failed:", orderId, error);

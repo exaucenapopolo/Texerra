@@ -24,7 +24,7 @@ import {
   type DeveloperWebhookEvent,
   dispatchDeveloperWebhook,
 } from "../lib/developer-webhooks.js";
-import { atomicRefundOrder } from "./orders.js";
+import { atomicRefundOrder, providerRefundDocumentId, type ProviderCancellationProof } from "./orders.js";
 import { getOrderCancellationRemainingMs } from "../lib/order-cancellation.js";
 import { createCommissionForOrder } from "../lib/affiliate-commission.js";
 
@@ -637,26 +637,20 @@ async function refreshApiOrder(orderId: string, userId: string): Promise<Record<
     const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
     if (refund > 0) {
       const newStatus = isExpired ? "expired" : "cancelled";
-      const refunded = await atomicRefundOrder(orderId, userId, newStatus, true);
+      const providerProof: ProviderCancellationProof = {
+        provider: "grizzlysms",
+        externalOrderId,
+        confirmation: "status_cancelled",
+      };
+      const refunded = await atomicRefundOrder(orderId, userId, newStatus, providerProof);
       if (refunded) return { ...order, status: newStatus, updatedAt: new Date().toISOString() };
       // If another request changed the order concurrently, read only on this conflict path.
       const latest = await orderRef.get();
       return latest.exists ? latest.data() ?? order : null;
     }
-  } else if (isExpired) {
-    // Le remboursement reste conditionné à la confirmation de libération du numéro.
-    try {
-      await cancelOrder(externalOrderId);
-      const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
-      if (refund > 0) {
-        const refunded = await atomicRefundOrder(orderId, userId, "expired", true);
-        if (refunded) return { ...order, status: "expired", updatedAt: new Date().toISOString() };
-        const latest = await orderRef.get();
-        return latest.exists ? latest.data() ?? order : null;
-      }
-    } catch (error) {
-      console.error("[developer-api] expired number cancellation not confirmed; refund withheld:", error);
-    }
+  } else if (isExpired && providerStatus.status === "waiting") {
+    // L'expiration locale seule ne confirme pas la fermeture du numéro.
+    // Le prochain contrôle attendra le statut terminal du fournisseur.
   }
 
   return order;
@@ -760,6 +754,8 @@ apiV1Router.post("/orders", async (req, res) => {
         status: "processing",
         price: priceEur.toFixed(4),
         priceNum: priceEur,
+        chargedAmount: priceEur.toFixed(4),
+        chargedCurrency: "EUR",
         currency: "EUR",
         orderSource: "api",
         createdAt: now,
@@ -857,6 +853,8 @@ apiV1Router.post("/orders", async (req, res) => {
     status: "active",
     price: priceEur.toFixed(4),
     priceNum: priceEur,
+    chargedAmount: priceEur.toFixed(4),
+    chargedCurrency: "EUR",
     currency: "EUR",
     expiresAt: activationTiming.expiresAt,
     cancelAvailableAt: activationTiming.cancelAvailableAt,
@@ -909,26 +907,52 @@ apiV1Router.post("/orders", async (req, res) => {
 
     if (providerCancellationConfirmed) {
       try {
+        const providerRefundRef = firestoreDb.collection("provider_refunds")
+          .doc(providerRefundDocumentId(Number(providerOrder.id)));
         await firestoreDb.runTransaction(async (transaction) => {
-          const [userSnapshot, idempotencySnapshot, orderSnapshot] = await Promise.all([
+          const [userSnapshot, idempotencySnapshot, orderSnapshot, providerRefundSnapshot] = await Promise.all([
             transaction.get(userRef),
             transaction.get(idempotencyRef),
             transaction.get(orderRef),
+            transaction.get(providerRefundRef),
           ]);
           const idempotency = idempotencySnapshot.data() ?? {};
           if (!idempotencySnapshot.exists || idempotency.status !== "processing" || !orderSnapshot.exists) return;
 
-          if (userSnapshot.exists) {
-            const balance = Number.parseFloat(String(userSnapshot.data()?.balance ?? "0"));
-            transaction.update(userRef, {
-              balance: (balance + priceEur).toFixed(4),
-              updatedAt: new Date().toISOString(),
+          if (providerRefundSnapshot.exists) {
+            transaction.update(idempotencyRef, {
+              status: "failed",
+              failedAt: new Date().toISOString(),
+              failureCode: "provider_activation_already_refunded",
             });
+            return;
           }
+          if (!userSnapshot.exists) throw new Error("refund_user_not_found");
+          const balance = Number.parseFloat(String(userSnapshot.data()?.balance ?? "0"));
+          if (!Number.isFinite(balance) || balance < 0) throw new Error("refund_balance_invalid");
+
+          const nowIso = new Date().toISOString();
+          transaction.update(userRef, {
+            balance: (balance + priceEur).toFixed(4),
+            updatedAt: nowIso,
+          });
+          transaction.create(providerRefundRef, {
+            provider: "grizzlysms",
+            externalOrderId: String(providerOrder.id),
+            orderId,
+            userId,
+            amount: priceEur.toFixed(4),
+            currency: "EUR",
+            status: "completed",
+            reason: "persistence_failed",
+            providerCancellationConfirmed: true,
+            providerCancellationConfirmation: "set_status_access_cancel",
+            createdAt: nowIso,
+          });
           transaction.delete(orderRef);
           transaction.update(idempotencyRef, {
             status: "failed",
-            failedAt: new Date().toISOString(),
+            failedAt: nowIso,
             failureCode: "persistence_failed",
           });
         });
@@ -1085,7 +1109,7 @@ apiV1Router.post("/orders/:id/cancel", async (req, res) => {
       return;
     }
 
-    let providerAlreadyCancelled = false;
+    let providerProof: ProviderCancellationProof;
     try {
       const providerStatus = await checkOrder(externalOrderId);
       if (providerStatus.status === "received" && providerStatus.code) {
@@ -1094,9 +1118,11 @@ apiV1Router.post("/orders/:id/cancel", async (req, res) => {
         res.json({ ok: true, data: publicOrder(orderId, completed.data() ?? order) });
         return;
       }
-      providerAlreadyCancelled = providerStatus.status === "cancelled";
-      if (!providerAlreadyCancelled) {
+      if (providerStatus.status === "cancelled") {
+        providerProof = { provider: "grizzlysms", externalOrderId, confirmation: "status_cancelled" };
+      } else {
         await cancelOrder(externalOrderId);
+        providerProof = { provider: "grizzlysms", externalOrderId, confirmation: "set_status_access_cancel" };
       }
     } catch (error) {
       console.error("[developer-api] provider cancellation was not confirmed; refund withheld:", error);
@@ -1106,7 +1132,7 @@ apiV1Router.post("/orders/:id/cancel", async (req, res) => {
 
     const refund = Number.parseFloat(String(order.price ?? order.priceNum ?? "0"));
     if (refund > 0) {
-      const refunded = await atomicRefundOrder(orderId, userId, "cancelled", true);
+      const refunded = await atomicRefundOrder(orderId, userId, "cancelled", providerProof);
       if (!refunded) {
         const latest = await orderRef.get();
         res.json({ ok: true, data: publicOrder(orderId, latest.data() ?? order), alreadyProcessed: true });
